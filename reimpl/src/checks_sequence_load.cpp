@@ -10,6 +10,10 @@
 //    sequences, read only); compared: the bytes written and the stream's call log. ReadBinary (0x56b9d0,
 //    0x55f910) of those bytes into fresh objects (also cut short, so a frame fails); compared: al, the
 //    rectangle, the frames (fields, blocks and tables hashed) and the deltas; the objects deleted afterwards.
+//  - CFrame::ReadFrm (0x4a9340) on a stream cut inside the 0x24-byte header and WriteFrm (0x4a9740) of real frames,
+//    the exe's bytes (the trampoline) against the hooked entry, both on the same stack pattern with a header planted
+//    at the exe's slots; compared: al, the frame's fields and row tables (the block places in a memory stream), the
+//    bytes written, the stream's call log.
 //  - LoadCache (0x56b890, through 0x56b950) of the cursors' cache files the game loads at start (the names from
 //    the start code 0x4f1d20-0x4f1fa0, folder "Interface/Cursors") and a missing name into fresh CSequences;
 //    compared as above.
@@ -447,6 +451,106 @@ void check_add_frame(Tally &t)
     }
 }
 
+// CFrame::ReadFrm 0x4a9340 and WriteFrm 0x4a9740 on a stack pattern (frmframe, 2026-11-14): side 0 the exe's
+// bytes (the hook's trampoline), side 1 the hooked entry (the reimplementation), both through zax_call_stack with the
+// same fill. The exe keeps the 0x24-byte header at its esp after `sub esp, 0x24`, i.e. fill[fill_index(1, 0x24, off)].
+// ReadFrm: the stream holds header A cut to 0..0x23 bytes (so the read ends inside the header), the fill holds a
+// header B at the exe's slots (or nothing planted); the reader takes A's first bytes and B's rest. WriteFrm: a real
+// frame written, its header bytes 0xa-0xb taken from the fill. A body with another frame layout reads or writes
+// other fill dwords and differs. The fill's dwords are kept below 0x10000: a block size above 4 MB ends the process.
+void frm_header(DWORD *hd)
+{
+    memset(hd, 0, 0x24);
+    BYTE *b = reinterpret_cast<BYTE *>(hd);
+    b[0] = random() % 6 ? '1' : (BYTE)random();
+    b[1] = (BYTE)random();
+    *reinterpret_cast<DWORD *>(b + 2) = random();
+    *reinterpret_cast<WORD *>(b + 6) = (WORD)(random() % 300);
+    *reinterpret_cast<WORD *>(b + 8) = (WORD)(random() % 40);
+    hd[3] = random();
+    for (int k = 0; k < 5; k++)
+        hd[4 + k] = random() % 3 ? 0 : 1 + random() % 0x100;   // below 4 MB: the fatal error path exits
+}
+void check_frm_stack(Tally &t)
+{
+    constexpr DWORD BLK[5][2] = {{0xc, 0x18}, {0x1c, 0x20}, {0x24, 0x28}, {0x2c, 0x30}, {0x34, 0x38}};
+    for (int k = 0; k < scaled(300); k++) {
+        g_seed = 0x4a9340u + (unsigned)k;
+        DWORD a[9], hb[9], fill[STACK_FILL];
+        frm_header(a);
+        frm_header(hb);
+        const DWORD cut = random() % 0x24, in_memory = random() % 2, plant = random() % 4;
+        stack_pattern(fill, STACK_FILL, random());
+        for (DWORD &v : fill)
+            v &= 0xffff;   // every dword a size below 4 MB wherever a body takes its header from (the size test exits)
+        for (DWORD off = 0; plant && off < 0x24; off += 4)
+            fill[fill_index(1, 0x24, off)] = hb[off / 4];
+        char what[96];
+        wsprintfA(what, "ReadFrm case %d: stream cut at %d of 0x24, memory %d, planted %d", k, cut, in_memory, plant != 0);
+        compare_sides(t, what, [&](int side) -> unsigned {
+            memcpy(g_stream_data, a, 0x24);
+            Buf b(cut);
+            b.fb[0x18] = (BYTE)in_memory;
+            BYTE *frame = static_cast<BYTE *>(heap_alloc(0x40));
+            memset(frame, 0, 0x40);
+            const DWORD args[1] = {(DWORD)(uintptr_t)b.fb};
+            DWORD f2[STACK_FILL];
+            memcpy(f2, fill, sizeof f2);
+            const void *fn = side == 0 ? original<void *>(0x4a9340) : at<void *>(0x4a9340);
+            const DWORD r = zax_call_stack(fn, (DWORD)(uintptr_t)frame, args, 1, f2, STACK_FILL) & 0xff;
+            unsigned h = fnv(2166136261u, &r, 4);
+            h = fnv(h, frame + 8, 4);   // the origin, log2 and size; the block pointers below
+            h = fnv(h, frame + 0x10, 6);
+            h = fnv(h, frame + 0x3c, 4);
+            const DWORD height = *reinterpret_cast<WORD *>(frame + 0x14);
+            for (int i = 0; i < 5; i++) {
+                BYTE *blk = bp(dw(frame, BLK[i][0])), *tb = bp(dw(frame, BLK[i][1]));
+                DWORD v[2] = {blk ? 1u : 0u, tb ? 1u : 0u};
+                if (in_memory) {   // FileBuf_Advance: places in the stream
+                    v[0] = (DWORD)(blk - g_stream_data);
+                    v[1] = (DWORD)(tb - g_stream_data);
+                } else if (tb) {
+                    h = fnv(h, tb, (height < 2 ? 2 : height) * 4);
+                }
+                h = fnv(h, v, sizeof v);
+                if (!in_memory) {
+                    if (blk)
+                        at<void(__cdecl *)(void *)>(0x5d0320)(blk);
+                    if (tb)
+                        at<void(__cdecl *)(void *)>(0x5d0320)(tb);
+                }
+            }
+            h = fnv(h, &b.s.log, 4);
+            b.fb[0x18] = 0;
+            heap_free(frame);
+            return h;
+        });
+    }
+    for (int k = 0; k < scaled(100) && g_nsources; k++) {
+        g_seed = 0x4a9740u + (unsigned)k;
+        BYTE *seq = g_sources[random() % (DWORD)g_nsources];
+        BYTE *frame = bp(reinterpret_cast<DWORD *>(bp(dw(seq, 8)))[random() % dw(seq, 0x28)]);
+        if (!frame)
+            continue;
+        DWORD fill[STACK_FILL];
+        stack_pattern(fill, STACK_FILL, random());
+        char what[96];
+        wsprintfA(what, "WriteFrm case %d", k);
+        compare_sides(t, what, [&](int side) -> unsigned {
+            Buf b(0);
+            const DWORD args[1] = {(DWORD)(uintptr_t)b.fb};
+            DWORD f2[STACK_FILL];
+            memcpy(f2, fill, sizeof f2);
+            const void *fn = side == 0 ? original<void *>(0x4a9740) : at<void *>(0x4a9740);
+            const DWORD r = zax_call_stack(fn, (DWORD)(uintptr_t)frame, args, 1, f2, STACK_FILL) & 0xff;
+            unsigned h = fnv(2166136261u, &r, 4);
+            h = fnv(h, g_stream_data, b.s.size < 0x24 ? b.s.size : 0x24);
+            h = fnv(h, &b.s.size, 4);
+            return fnv(h, &b.s.log, 4);
+        });
+    }
+}
+
 }  // namespace
 
 ZAX_CHECKS(sequence_load)
@@ -472,6 +576,9 @@ ZAX_CHECKS(sequence_load)
     Tally binary{"sequence load: WriteBinary, ReadBinary (CSequence, CRotationSequence) on a memory stream"};
     check_binary(binary);
     binary.report();
+    Tally frm{"sequence load: CFrame::ReadFrm (stream cut inside the header), WriteFrm on a stack pattern, exe bytes against the hook"};
+    check_frm_stack(frm);
+    frm.report();
     Tally load{"sequence load: LoadCache of the cursors"};
     check_load_cache(load);
     load.report();
