@@ -395,99 +395,640 @@ BYTE THISCALL Frame_Save(BYTE *frame, const char *path, DWORD mode)
 
 // ---- The .frm reader and writer ----------------------------------------------------------------------------
 
-// The five blocks of a frame: (block, its row table) offsets
-constexpr DWORD BLOCKS[5][2] = {{0xc, 0x18}, {0x1c, 0x20}, {0x24, 0x28}, {0x2c, 0x30}, {0x34, 0x38}};
-inline DWORD fb_read(void *fb, void *p, DWORD n) { return fn<DWORD(THISCALL *)(void *, void *, DWORD)>(0x4a1b00)(fb, p, n); }
-inline DWORD fb_advance(void *fb, DWORD n) { return fn<DWORD(THISCALL *)(void *, DWORD)>(0x4a2150)(fb, n); }
-inline void fb_write(void *fb, const void *p, DWORD n) { fn<void(THISCALL *)(void *, const void *, DWORD)>(0x4a19d0)(fb, p, n); }
+// The string addresses the reader's error path loads, through the address layer (as app_window.cpp's ZAX_ASM_DATA):
+// the address itself in the DLL, in the standalone exe the symbol tools/extract_exe_data.py defines for it
+#ifdef ZAX_STANDALONE
+#define ZAX_ASM_DATA(a) "_zax_data_" #a
+#else
+#define ZAX_ASM_DATA(a) #a
+#endif
 
-BYTE log2_of(WORD v)
+// .frm header (0x24): '1', bits, -x, -y, width, height (words), 2 bytes not written, flags, the five block sizes.
+// Both are written as the exe's instructions (frmframe, 2026-11-14; docs/DECOMPILATION.md section 16): the header is
+// a 0x24-byte local at the exe's place (return address - 0x24). On a file buffer that ends inside it FileBuf_Read
+// writes nothing and the reader tests and takes the header as the stack had it; the writer never sets bytes 0xa-0xb
+// and writes them as the stack had them. The C++ bodies had the header 0x10 bytes deeper. Each call rel32 is a mov to
+// eax and call eax: at every call of both eax is free (pushed already, or set again after the call before any use).
+__attribute__((naked)) BYTE THISCALL Frame_ReadFrm(BYTE *, BYTE *)
 {
-    BYTE n = 0;
-    if (v & 0xfffe) {
-        DWORD d = 1;
-        do {
-            n++;
-            d++;
-        } while ((WORD)(v >> d));
-    }
-    return n;
+    __asm__("subl $0x24, %esp\n\t"
+            "leal (%esp), %eax\n\t"
+            "pushl %ebx\n\t"
+            "pushl %ebp\n\t"
+            "movl 0x30(%esp), %ebp\n\t"
+            "pushl %esi\n\t"
+            "pushl %edi\n\t"
+            "movl %ecx, %esi\n\t"
+            "pushl $0x24\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "cmpb $0x31, 0x10(%esp)\n\t"
+            "je .Lrf_4a936e\n\t"
+            "popl %edi\n\t"
+            "popl %esi\n\t"
+            "popl %ebp\n\t"
+            "xorb %al, %al\n\t"
+            "popl %ebx\n\t"
+            "addl $0x24, %esp\n\t"
+            "retl $4\n\t"
+            ".Lrf_4a936e:\n\t"
+            "movl 0x14(%esp), %edx\n\t"
+            "movl 0x12(%esp), %ecx\n\t"
+            "movl 0x16(%esp), %eax\n\t"
+            "movl 0x18(%esp), %edi\n\t"
+            "negl %edx\n\t"
+            "negl %ecx\n\t"
+            "movw %dx, 0xa(%esi)\n\t"
+            "movw %cx, 8(%esi)\n\t"
+            "testl $0xfffe, %eax                    # imm = 0xFFFE\n\t"
+            "movw %ax, 0x12(%esi)\n\t"
+            "movw %di, 0x14(%esi)\n\t"
+            "movl $1, %edx\n\t"
+            "movb $0, 0x10(%esi)\n\t"
+            "jbe .Lrf_4a93b8\n\t"
+            ".Lrf_4a93a2:\n\t"
+            "movb 0x10(%esi), %cl\n\t"
+            "movl %eax, %ebx\n\t"
+            "incb %cl\n\t"
+            "incl %edx\n\t"
+            "movb %cl, 0x10(%esi)\n\t"
+            "movw %dx, %cx\n\t"
+            "shrw %cl, %bx\n\t"
+            "testw %bx, %bx\n\t"
+            "ja .Lrf_4a93a2\n\t"
+            ".Lrf_4a93b8:\n\t"
+            "testl $0xfffe, %edi                    # imm = 0xFFFE\n\t"
+            "movl $1, %eax\n\t"
+            "movb $0, 0x11(%esi)\n\t"
+            "jbe .Lrf_4a93df\n\t"
+            ".Lrf_4a93c9:\n\t"
+            "movb 0x11(%esi), %dl\n\t"
+            "incb %dl\n\t"
+            "incl %eax\n\t"
+            "movb %dl, 0x11(%esi)\n\t"
+            "movl %edi, %edx\n\t"
+            "movw %ax, %cx\n\t"
+            "shrw %cl, %dx\n\t"
+            "testw %dx, %dx\n\t"
+            "ja .Lrf_4a93c9\n\t"
+            ".Lrf_4a93df:\n\t"
+            "movl 0x1c(%esp), %eax\n\t"
+            "movl $0x400000, %edx                  # imm = 0x400000\n\t"
+            "movl %eax, 0x3c(%esi)\n\t"
+            "movl 0x20(%esp), %eax\n\t"
+            "cmpl %edx, %eax\n\t"
+            "ja .Lrf_4a9729\n\t"
+            "movl 0x24(%esp), %ecx\n\t"
+            "cmpl %edx, %ecx\n\t"
+            "ja .Lrf_4a9729\n\t"
+            "cmpl %edx, 0x28(%esp)\n\t"
+            "ja .Lrf_4a9729\n\t"
+            "cmpl %edx, 0x2c(%esp)\n\t"
+            "ja .Lrf_4a9729\n\t"
+            "cmpl %edx, 0x30(%esp)\n\t"
+            "ja .Lrf_4a9729\n\t"
+            "movb 0x18(%ebp), %dl\n\t"
+            "testb %dl, %dl\n\t"
+            "je .Lrf_4a94fb\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a9453\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0xc(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "movl 0x24(%esp), %ecx\n\t"
+            "movl %eax, 0x18(%esi)\n\t"
+            ".Lrf_4a9453:\n\t"
+            "testl %ecx, %ecx\n\t"
+            "je .Lrf_4a9476\n\t"
+            "pushl %ecx\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "xorl %edx, %edx\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movw 0x14(%esi), %dx\n\t"
+            "movl %eax, 0x1c(%esi)\n\t"
+            "shll $2, %edx\n\t"
+            "pushl %edx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "movl %eax, 0x20(%esi)\n\t"
+            ".Lrf_4a9476:\n\t"
+            "movl 0x28(%esp), %eax\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a949d\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "movl %eax, 0x24(%esi)\n\t"
+            "xorl %eax, %eax\n\t"
+            "movw 0x14(%esi), %ax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "shll $2, %eax\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "movl %eax, 0x28(%esi)\n\t"
+            ".Lrf_4a949d:\n\t"
+            "movl 0x2c(%esp), %eax\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a94c4\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0x2c(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "movl %eax, 0x30(%esi)\n\t"
+            ".Lrf_4a94c4:\n\t"
+            "movl 0x30(%esp), %eax\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a971d\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "xorl %edx, %edx\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movw 0x14(%esi), %dx\n\t"
+            "movl %eax, 0x34(%esi)\n\t"
+            "shll $2, %edx\n\t"
+            "pushl %edx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a2150) ", %eax\n\t"   // FileBuf_Advance
+            "calll *%eax\n\t"
+            "movl %eax, 0x38(%esi)\n\t"
+            "popl %edi\n\t"
+            "popl %esi\n\t"
+            "popl %ebp\n\t"
+            "movb $1, %al\n\t"
+            "popl %ebx\n\t"
+            "addl $0x24, %esp\n\t"
+            "retl $4\n\t"
+            ".Lrf_4a94fb:\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a9569\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "movl 0x24(%esp), %ecx\n\t"
+            "addl $4, %esp\n\t"
+            "movl %eax, 0xc(%esi)\n\t"
+            "pushl %ecx\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "xorl %edi, %edi\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movw 0x14(%esi), %di\n\t"
+            "movw 0x12(%esi), %bx\n\t"
+            "cmpl $2, %edi\n\t"
+            "jae .Lrf_4a952e\n\t"
+            "movl $2, %edi\n\t"
+            ".Lrf_4a952e:\n\t"
+            "leal (,%edi,4), %edx\n\t"
+            "pushl %edx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "addl $4, %esp\n\t"
+            "xorl %edx, %edx\n\t"
+            "testl %edi, %edi\n\t"
+            "jbe .Lrf_4a9550\n\t"
+            "movl %eax, %ecx\n\t"
+            ".Lrf_4a9546:\n\t"
+            "movl %edx, (%ecx)\n\t"
+            "addl $4, %ecx\n\t"
+            "addl %ebx, %edx\n\t"
+            "decl %edi\n\t"
+            "jne .Lrf_4a9546\n\t"
+            ".Lrf_4a9550:\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0x18(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "movl 0x24(%esp), %ecx\n\t"
+            ".Lrf_4a9569:\n\t"
+            "testl %ecx, %ecx\n\t"
+            "je .Lrf_4a95d3\n\t"
+            "pushl %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "movl 0x28(%esp), %edx\n\t"
+            "addl $4, %esp\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl %eax, 0x1c(%esi)\n\t"
+            "pushl %edx\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "xorl %edi, %edi\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movw 0x14(%esi), %di\n\t"
+            "movw 0x12(%esi), %bx\n\t"
+            "cmpl $2, %edi\n\t"
+            "jae .Lrf_4a959c\n\t"
+            "movl $2, %edi\n\t"
+            ".Lrf_4a959c:\n\t"
+            "leal (,%edi,4), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "addl $4, %esp\n\t"
+            "xorl %edx, %edx\n\t"
+            "testl %edi, %edi\n\t"
+            "jbe .Lrf_4a95be\n\t"
+            "movl %eax, %ecx\n\t"
+            ".Lrf_4a95b4:\n\t"
+            "movl %edx, (%ecx)\n\t"
+            "addl $4, %ecx\n\t"
+            "addl %ebx, %edx\n\t"
+            "decl %edi\n\t"
+            "jne .Lrf_4a95b4\n\t"
+            ".Lrf_4a95be:\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0x20(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            ".Lrf_4a95d3:\n\t"
+            "movl 0x28(%esp), %eax\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a9641\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "movl 0x2c(%esp), %edx\n\t"
+            "addl $4, %esp\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl %eax, 0x24(%esi)\n\t"
+            "pushl %edx\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "xorl %edi, %edi\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movw 0x14(%esi), %di\n\t"
+            "movw 0x12(%esi), %bx\n\t"
+            "cmpl $2, %edi\n\t"
+            "jae .Lrf_4a960a\n\t"
+            "movl $2, %edi\n\t"
+            ".Lrf_4a960a:\n\t"
+            "leal (,%edi,4), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "addl $4, %esp\n\t"
+            "xorl %edx, %edx\n\t"
+            "testl %edi, %edi\n\t"
+            "jbe .Lrf_4a962c\n\t"
+            "movl %eax, %ecx\n\t"
+            ".Lrf_4a9622:\n\t"
+            "movl %edx, (%ecx)\n\t"
+            "addl $4, %ecx\n\t"
+            "addl %ebx, %edx\n\t"
+            "decl %edi\n\t"
+            "jne .Lrf_4a9622\n\t"
+            ".Lrf_4a962c:\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0x28(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            ".Lrf_4a9641:\n\t"
+            "movl 0x2c(%esp), %eax\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a96af\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "movl 0x30(%esp), %edx\n\t"
+            "addl $4, %esp\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl %eax, 0x2c(%esi)\n\t"
+            "pushl %edx\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "xorl %edi, %edi\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movw 0x14(%esi), %di\n\t"
+            "movw 0x12(%esi), %bx\n\t"
+            "cmpl $2, %edi\n\t"
+            "jae .Lrf_4a9678\n\t"
+            "movl $2, %edi\n\t"
+            ".Lrf_4a9678:\n\t"
+            "leal (,%edi,4), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "addl $4, %esp\n\t"
+            "xorl %edx, %edx\n\t"
+            "testl %edi, %edi\n\t"
+            "jbe .Lrf_4a969a\n\t"
+            "movl %eax, %ecx\n\t"
+            ".Lrf_4a9690:\n\t"
+            "movl %edx, (%ecx)\n\t"
+            "addl $4, %ecx\n\t"
+            "addl %ebx, %edx\n\t"
+            "decl %edi\n\t"
+            "jne .Lrf_4a9690\n\t"
+            ".Lrf_4a969a:\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0x30(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            ".Lrf_4a96af:\n\t"
+            "movl 0x30(%esp), %eax\n\t"
+            "testl %eax, %eax\n\t"
+            "je .Lrf_4a971d\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "movl 0x34(%esp), %edx\n\t"
+            "addl $4, %esp\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl %eax, 0x34(%esi)\n\t"
+            "pushl %edx\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            "xorl %edi, %edi\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movw 0x14(%esi), %di\n\t"
+            "movw 0x12(%esi), %bx\n\t"
+            "cmpl $2, %edi\n\t"
+            "jae .Lrf_4a96e6\n\t"
+            "movl $2, %edi\n\t"
+            ".Lrf_4a96e6:\n\t"
+            "leal (,%edi,4), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d033a) ", %eax\n\t"   // operator_new
+            "calll *%eax\n\t"
+            "addl $4, %esp\n\t"
+            "xorl %edx, %edx\n\t"
+            "testl %edi, %edi\n\t"
+            "jbe .Lrf_4a9708\n\t"
+            "movl %eax, %ecx\n\t"
+            ".Lrf_4a96fe:\n\t"
+            "movl %edx, (%ecx)\n\t"
+            "addl $4, %ecx\n\t"
+            "addl %ebx, %edx\n\t"
+            "decl %edi\n\t"
+            "jne .Lrf_4a96fe\n\t"
+            ".Lrf_4a9708:\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movl %eax, 0x38(%esi)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %eax\n\t"
+            "movl %ebp, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a1b00) ", %eax\n\t"   // FileBuf_Read
+            "calll *%eax\n\t"
+            ".Lrf_4a971d:\n\t"
+            "popl %edi\n\t"
+            "popl %esi\n\t"
+            "popl %ebp\n\t"
+            "movb $1, %al\n\t"
+            "popl %ebx\n\t"
+            "addl $0x24, %esp\n\t"
+            "retl $4\n\t"
+            ".Lrf_4a9729:\n\t"
+            "movl $" ZAX_ASM_DATA(0x613bc8) ", %edx\n\t"
+            "movl $" ZAX_ASM_DATA(0x613bac) ", %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4d24c0) ", %eax\n\t"   // ShowErrorBox
+            "calll *%eax\n\t"
+            "pushl $-1\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x5d0e36) ", %eax\n\t"   // crt_exit
+            "calll *%eax");
 }
 
-// .frm header (0x24): '1', bits, -x, -y, width, height (words), 2 bytes not written, flags, the five block sizes
-BYTE THISCALL Frame_ReadFrm(BYTE *frame, BYTE *fb)
+__attribute__((naked)) BYTE THISCALL Frame_WriteFrm(BYTE *, void *)
 {
-    alignas(4) BYTE h[0x24];
-    fb_read(fb, h, 0x24);
-    if (h[0] != '1')
-        return 0;
-    f<WORD>(frame, 0xa) = (WORD)-f<WORD>(h, 4);
-    f<WORD>(frame, 8) = (WORD)-f<WORD>(h, 2);
-    f<WORD>(frame, 0x12) = f<WORD>(h, 6);
-    f<WORD>(frame, 0x14) = f<WORD>(h, 8);
-    frame[0x10] = log2_of(f<WORD>(h, 6));
-    frame[0x11] = log2_of(f<WORD>(h, 8));
-    f(frame, 0x3c) = f(h, 0xc);
-    for (int k = 0; k < 5; k++)
-        if (f(h, 0x10 + 4 * k) > 0x400000) {
-            fn<void(__fastcall *)(const char *, const char *)>(0x4d24c0)(glob<const char *>(0x613bac), glob<const char *>(0x613bc8));
-            fn<void(__cdecl *)(int)>(0x5d0e36)(-1);
-        }
-    const bool in_memory = fb[0x18] != 0;
-    for (int k = 0; k < 5; k++) {
-        const DWORD size = f(h, 0x10 + 4 * k);
-        if (!size)
-            continue;
-        if (in_memory) {
-            f(frame, BLOCKS[k][0]) = fb_advance(fb, size);
-            f(frame, BLOCKS[k][1]) = fb_advance(fb, (DWORD)f<WORD>(frame, 0x14) << 2);
-            continue;
-        }
-        void *block = heap_alloc(size);
-        f(frame, BLOCKS[k][0]) = pv(block);
-        fb_read(fb, block, size);
-        DWORD n = f<WORD>(frame, 0x14);
-        const DWORD w = f<WORD>(frame, 0x12);
-        if (n < 2)
-            n = 2;
-        DWORD *t = static_cast<DWORD *>(heap_alloc(n * 4));
-        for (DWORD i = 0, v = 0; i < n; i++, v += w)
-            t[i] = v;
-        f(frame, BLOCKS[k][1]) = pv(t);
-        fb_read(fb, t, (DWORD)f<WORD>(frame, 0x14) << 2);
-    }
-    return 1;
-}
-
-BYTE THISCALL Frame_WriteFrm(BYTE *frame, void *fb)
-{
-    alignas(4) BYTE h[0x24];   // bytes 0xa-0xb are not written (the stack's, as in the original)
-    h[0] = '1';
-    h[1] = (BYTE)vcall<DWORD>(frame, 29);
-    f<WORD>(h, 2) = (WORD)-f<WORD>(frame, 8);
-    f<WORD>(h, 6) = f<WORD>(frame, 0x12);
-    f<WORD>(h, 4) = (WORD)-f<WORD>(frame, 0xa);
-    f<WORD>(h, 8) = f<WORD>(frame, 0x14);
-    const DWORD flags = f(frame, 0x3c);
-    f(h, 0xc) = flags;
-    DWORD size[5] = {};
-    if (!(flags & 6)) {
-        const DWORD pitch = vcall<DWORD>(frame, 40);
-        size[0] = pitch * vcall<DWORD>(frame, 30) * f<WORD>(frame, 0x14);
-    } else {
-        size[0] = f(bp_(f(frame, 0xc)), 0);
-        for (int k = 1; k < 5; k++)
-            size[k] = f(frame, BLOCKS[k][0]) ? f(bp_(f(frame, BLOCKS[k][0])), 0) : 0;
-    }
-    for (int k = 0; k < 5; k++)
-        f(h, 0x10 + 4 * k) = size[k];
-    fb_write(fb, h, 0x24);
-    for (int k = 0; k < 5; k++)
-        if (size[k]) {
-            fb_write(fb, bp_(f(frame, BLOCKS[k][0])), size[k]);
-            fb_write(fb, bp_(f(frame, BLOCKS[k][1])), (DWORD)f<WORD>(frame, 0x14) << 2);
-        }
-    return 1;
+    __asm__("subl $0x24, %esp\n\t"
+            "pushl %ebx\n\t"
+            "pushl %esi\n\t"
+            "movl %ecx, %esi\n\t"
+            "pushl %edi\n\t"
+            "movb $0x31, 0xc(%esp)\n\t"
+            "movl (%esi), %eax\n\t"
+            "calll *0x74(%eax)\n\t"
+            "movw 8(%esi), %cx\n\t"
+            "movw 0xa(%esi), %dx\n\t"
+            "movb %al, 0xd(%esp)\n\t"
+            "movw 0x12(%esi), %ax\n\t"
+            "negw %cx\n\t"
+            "movw %ax, 0x12(%esp)\n\t"
+            "movl 0x3c(%esi), %eax\n\t"
+            "movw %cx, 0xe(%esp)\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "negw %dx\n\t"
+            "testb $6, %al\n\t"
+            "movw %dx, 0x10(%esp)\n\t"
+            "movw %cx, 0x14(%esp)\n\t"
+            "movl %eax, 0x18(%esp)\n\t"
+            "je .Lwf_4a97de\n\t"
+            "movl 0xc(%esi), %edx\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movl (%edx), %eax\n\t"
+            "movl %eax, 0x1c(%esp)\n\t"
+            "movl 0x1c(%esi), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a97a5\n\t"
+            "movl (%eax), %ecx\n\t"
+            "movl %ecx, 0x20(%esp)\n\t"
+            "jmp .Lwf_4a97a9\n\t"
+            ".Lwf_4a97a5:\n\t"
+            "movl %ebx, 0x20(%esp)\n\t"
+            ".Lwf_4a97a9:\n\t"
+            "movl 0x24(%esi), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a97b8\n\t"
+            "movl (%eax), %edx\n\t"
+            "movl %edx, 0x24(%esp)\n\t"
+            "jmp .Lwf_4a97bc\n\t"
+            ".Lwf_4a97b8:\n\t"
+            "movl %ebx, 0x24(%esp)\n\t"
+            ".Lwf_4a97bc:\n\t"
+            "movl 0x2c(%esi), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a97cb\n\t"
+            "movl (%eax), %eax\n\t"
+            "movl %eax, 0x28(%esp)\n\t"
+            "jmp .Lwf_4a97cf\n\t"
+            ".Lwf_4a97cb:\n\t"
+            "movl %ebx, 0x28(%esp)\n\t"
+            ".Lwf_4a97cf:\n\t"
+            "movl 0x34(%esi), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a980f\n\t"
+            "movl (%eax), %ecx\n\t"
+            "movl %ecx, 0x2c(%esp)\n\t"
+            "jmp .Lwf_4a9813\n\t"
+            ".Lwf_4a97de:\n\t"
+            "movl (%esi), %edx\n\t"
+            "movl %esi, %ecx\n\t"
+            "calll *0xa0(%edx)\n\t"
+            "movl %eax, %edi\n\t"
+            "movl (%esi), %eax\n\t"
+            "movl %esi, %ecx\n\t"
+            "calll *0x78(%eax)\n\t"
+            "imull %eax, %edi\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "imull %ecx, %edi\n\t"
+            "xorl %ebx, %ebx\n\t"
+            "movl %edi, 0x1c(%esp)\n\t"
+            "movl %ebx, 0x20(%esp)\n\t"
+            "movl %ebx, 0x24(%esp)\n\t"
+            "movl %ebx, 0x28(%esp)\n\t"
+            ".Lwf_4a980f:\n\t"
+            "movl %ebx, 0x2c(%esp)\n\t"
+            ".Lwf_4a9813:\n\t"
+            "movl 0x34(%esp), %edi\n\t"
+            "leal 0xc(%esp), %edx\n\t"
+            "pushl $0x24\n\t"
+            "pushl %edx\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            "movl 0x1c(%esp), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a984e\n\t"
+            "pushl %eax\n\t"
+            "movl 0xc(%esi), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            "movl 0x18(%esi), %edx\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            ".Lwf_4a984e:\n\t"
+            "movl 0x20(%esp), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a9877\n\t"
+            "pushl %eax\n\t"
+            "movl 0x1c(%esi), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            "movl 0x20(%esi), %edx\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            ".Lwf_4a9877:\n\t"
+            "movl 0x24(%esp), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a98a0\n\t"
+            "pushl %eax\n\t"
+            "movl 0x24(%esi), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            "movl 0x28(%esi), %edx\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            ".Lwf_4a98a0:\n\t"
+            "movl 0x28(%esp), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a98c9\n\t"
+            "pushl %eax\n\t"
+            "movl 0x2c(%esi), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            "movl 0x30(%esi), %edx\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            ".Lwf_4a98c9:\n\t"
+            "movl 0x2c(%esp), %eax\n\t"
+            "cmpl %ebx, %eax\n\t"
+            "je .Lwf_4a98f2\n\t"
+            "pushl %eax\n\t"
+            "movl 0x34(%esi), %eax\n\t"
+            "pushl %eax\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            "movl 0x38(%esi), %edx\n\t"
+            "xorl %ecx, %ecx\n\t"
+            "movw 0x14(%esi), %cx\n\t"
+            "shll $2, %ecx\n\t"
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "movl %edi, %ecx\n\t"
+            "movl " ZAX_ASM_CODE_ATT(0x4a19d0) ", %eax\n\t"   // FileBuf_Write
+            "calll *%eax\n\t"
+            ".Lwf_4a98f2:\n\t"
+            "popl %edi\n\t"
+            "popl %esi\n\t"
+            "movb $1, %al\n\t"
+            "popl %ebx\n\t"
+            "addl $0x24, %esp\n\t"
+            "retl $4");
 }
 
 // Frame_WriteTga 0x4aa070 (frame; path, flags): a 16-bit frame is copied into a 24-bit one (origin 0 for the
