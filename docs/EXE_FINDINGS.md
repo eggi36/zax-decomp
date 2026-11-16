@@ -374,6 +374,7 @@ Compared with our `Zax.exe` (identical to `Zax_German_noCD.exe`; since 2026-10-2
 | `Zax_Spain.exe` | `f268d7a7` | 2001-10-24 | 1309 | Original with copy protection. Build 1309: see "Build 1308 → 1309" below. |
 | `Zax_ChineseSimpl.exe` | `09a10b67` | 2002-07-08 | 1314 | Recompiled from 1309 with Unicode text output, without copy protection, other addresses; see "Build 1314 (Chinese Simplified)" below. |
 | `Demos/ZaxDemo (2001-07-01)/Zax.exe` | `deb4bf00` | 2001-06-30 | 890 | Added 2026-10-29. Older than `Zax_Demo.exe`, other addresses, version resource also "Zax 0.9 Build 667". The only build with DirectSound3D and EAX 2.0, a dead high-score table and joystick presets; see "Demo 2001-07-01" below. No editor ("&Editor (F6)" only as a text). Data: the same five levels as the other demos. |
+| `Demos/ZaxDemo (2001-06-01)/Zax.exe` | `2e536cbb` | 2001-06-01 | – | Added 2026-11-16 (`tools/game_paths.py` key `demo-0601`). The oldest build: no build number and no `__DATE__` (PE time stamp 2001-06-01 03:27:42 UTC), version resource "Zax 0.9 Build 667". 8-bit only (no 16-bit data, no colour depth control), any near-4:3 resolution from 640×480 up, a dead "Anti-Aliasing" option, Ogg Vorbis through `vorbisfile.dll`, no Bink playback, no command line, no CD key; EAX/DS3D, joystick presets and high-score table as in 890; the cheats work by typing their names. No editor (not even the menu texts). Data: the same five levels; see "Demo 2001-06-01" below. |
 | `Demos/ZaxDemo (2001-08-06)/Zax.exe` | `b2887cae` | 2001-08-01 | 1308 | Added 2026-10-29. **The release build without copy protection and without crack**: `.text`, `.rdata` and `.data` byte for byte our exe's except 4 bytes at `0x5c5326`, the GameSpy port (`htons(29910)`, ours `htons(0xFFFF)`); no `.cms_t`/`.cms_d` sections. A demo only at run time, because its data lack the model `Om` (below). |
 | `Zax - Polish/Zax.exe` | `a2b2bf17` | 2001-10-24 | 1309 | Added 2026-10-29. Build 1309 without copy protection and with two patches of the Polish localisation (Polish weapon names in the default key bindings, "Change %s" without its note); see "Build 1308 → 1309". |
 | `Zax - Russian/Zax.exe` | `a918c784` | 2001-08-01 | 1308 | Added 2026-10-29. Byte for byte our exe (`Zax_German_noCD.exe`); the language comes from its data. |
@@ -510,6 +511,65 @@ All editions contain the demo texts ("Zax Demo", "Demo Complete", "Demo Screens/
 - **The 07-01 demo's high-score table and EAX have nothing in the data** (no hit for the texts or names in any archive). Next to its exe lie `eax.dll` and a `Local.txt` (387 pairs, English to English, a template) with "Enter your name:", "You Rank Number", "Your Score"; the German `Local.txt` has these texts too, only six of the 387 are not in it ("Asset Name", "KB Used", "Required", "Screen Shot", "Type", a colour depth restart message). Its `License.txt` is a placeholder ("license Agreement goes here").
 - `demo complete.foo` of 08-06 is spelt correctly; the release's has "Congragulations" and "reltailer".
 
+
+
+### Demo 2001-06-01 (no build number)
+
+[confirmed 2026-11-16: static analysis of `Demos/ZaxDemo (2001-06-01)/Zax.exe` (SHA-1 `2e536cbb…`, 2,039,808 bytes) and its `DATA.dat` (`0d5481ea…`, 49,389,273 bytes) unless marked; its own addresses. The exe was run only for the cheats (x86 VM, and by the owner). The workspace's `runs/demo0601/REPORT.md` and `editor_insights.txt` hold the full evidence.]
+
+- **Build** [verified]: there is no build function (`mov eax, imm; ret` with a caller), no version text and no `__DATE__`/`__TIME__`; the scheme starts with 890.
+  - The PE time stamp is 2001-06-01 03:27:42 UTC. The youngest zip date in `DATA.dat` is 03:30:44.
+  - VC++ 6 (linker 6.0, the Rich header of 890/950).
+  - No copy protection, no CD key code, no PDB, no RTTI.
+  - Next to the exe lie `binkw32.dll` and `eax.dll` (identical to the other demos'), plus `ogg.dll`, `vorbis.dll`, `vorbisenc.dll` and `vorbisfile.dll` (libVorbis "I 20010225" = 1.0 beta 4).
+  - The owner's setup is a Polish Clickteam repack of 2001-08-22. Its files equal the folder's, plus a `Zax.CFG`.
+- **Video**: DirectDraw 1 with the software renderer, full screen only.
+  - The depth comes only from `Screen Bit Depth` (default 8); the dialog has no depth control, and `DATA.dat` has no `.mdl16`/`.frm16`/`.seq16`. The engine still switches 8/16/24/32-bit files (`0x4ff860`).
+  - Mode callback `0x5489e0` keeps every mode of the requested depth with w ≥ 640, h ≥ 480 and 1.2333 < w/h < 1.4333, at most 10. 890 (`0x55a9c6`) and the release (`0x567dc6`) allow only 640×480 and 800×600.
+  - The video dialog `0x572730` has Anti-Aliasing Better/Faster, Brightness, the mode list ("%d X %d") and the back buffer count.
+  - The HUD bar is one static 640×59 image (`Cache/Inventory/Frames/HUD Bar.frm`, fields "Hud Bar …"); at higher resolutions it stays bottom centre [verified by the owner, not traced in code].
+- **Anti-Aliasing** [confirmed: a capstone sweep of every displacement and immediate in `0x5d2d00`–`0x5d2f40`]:
+  - The key `Anti-Aliasing` (default 1) is stored in byte `0x5d2e08`.
+  - The byte has exactly four accesses: the startup reader `0x5726d4`, the dialog setup `0x57286e`, and the two buttons `0x572dfe`/`0x572e44`.
+  - The buttons also call the application's slot 7 `0x4df6a0`. It calls `0x525d50` for each plasma tile map: zeroes +0x2d04, then `0x4c33b0` on `0x6cf978` [assumption: flushes the cached ground tiles].
+  - No drawing code reads the byte: switching only redraws the ground the same way.
+- **Font**: the code is the same; the data differ.
+  - `Window Font=Med Gold` (07-01: `Gold Editor`, missing here).
+  - `Main Zax Font` has the characters 32–125 only.
+  - All 22 shared font files differ.
+- **Sound**: `vorbisfile.dll` is imported statically (7 `ov_*`). One decoder (`0x50aa50`, made by the sound loader `0x55d611`) plays every `.ogg`: sounds, voice-overs and music (242 files).
+  - 890 and the release link the same beta 4 statically.
+  - EAX/DS3D as in 890, plus `CAmbientSound` occlusion fields.
+- **Not yet there**:
+  - Bink playback (only `BinkClose`/`BinkBufferClose` imported; the start shows `Interface/CompanyLogo.bmp`, `Publisher Logo.bmp` and `Splash.bmp`);
+  - the command line; difficulty;
+  - the quest statistics except the counter (no `CQuestTime*`, `CQuestPercentage*`, `CQuestFloatAccumulator*`, `CIncrementCounterStatAction`; `QuestMode.ZGT` defines no rows);
+  - the multiplayer team and score actions;
+  - `CFrameOverlay*` (the sell screens carry their text in the picture: `Resources/Demo Screens/sell screen 0n.bmp`).
+  - 14 classes have lower format versions (e.g. `CLayerPart` 23/26/26, `CZaxSaveData` 1/4/4 for 06-01/890/1308).
+- **Only here**:
+  - `CPlayerListHolder`, `CQuestGameTypeOptions`, and `CSpanBufferFrame` (below);
+  - the fields "Hud Bar …", "Simulation Time", the drop and deep storage buttons, and "Targeting Point".
+- **Cheats work** [verified: VM, `mine` 2→12, `giveall`, `killme`; confirmed by the owner]:
+  - 19 names are registered (`0x464d70` into `0x67c370`, enabled byte `0x67c374` = 1). The filter `0x464d10` is stored in `0x6804c0` = `0x67fca8` + 0x818.
+  - `Keys::AddChar` `0x4d1550` reads it relatively (`[esi+0x818]`) and calls it for every WM_CHAR of the message loop `0x57a860`.
+  - Typing a name in a running game, case-insensitive and without Enter, runs its routine: medic, killme, GunIt/BFG, chargeit, giveall, loadup, cash, generator, mine, fixgun, hidefog/showmap (here not empty, it toggles `0x6816d0`).
+  - Typed in the main menu, `killme` ends the demo (no player).
+  - The release compiled the module out ("Cheat commands").
+- **4 MB of BSS** [confirmed]: `0x6d2508`–`0xad2508` is one stack of 1,048,576 dwords (count at `0xad2508`) of deferred draw commands.
+  - Push `0x55f990` and pop `0x55f9b0`; the replay loop sits in `CSpanBufferFrame::Flush` `0x560080`.
+  - It is gone in 890 and the release.
+- **`CSpanBufferFrame`** (0x84 bytes, vtable `0x5c8150`, parent `CFrame`) [confirmed]: a frame with an s-buffer (per-row coverage lists at +0x44) that draws front to back without overdraw.
+  - Blits that cannot draw at once go onto the stack above.
+  - Its only instance `0x68f870` is the cell frame of the plasma tile map's region drawing `0x523cf0`.
+  - The release uses a plain static `CFrame` there (`0x711078`) in painter's order.
+- **"Debug Output" window** (`0x4ccce0`; 600×150; "&Save" writes `debug.log`, "&Clear") [confirmed: dead]: it is opened by the application's slot 17 `0x4e2c90`, a `DebugPrint(text)` that nothing calls. The developer messages go to slots 15/16 (`ret 4` stubs). Gone in 890 and the release.
+- **Editor** [confirmed]: none compiled in, not even the menu texts of 890 and later.
+  - The data carry the 36 toolbar icons (`Cache/Interface/Tool Icons/*.frm`; 07-01 has them as `.frm16`, 08-06 both, the release none) and `Resources/Canned Objects/Stupid Print Test.can`.
+  - What they reveal about the developers' editor: `zax-redone/docs/MODERNIZE_SURVEY.md` 2.8.
+- **Data**: 1,046 stored entries, end record `RE\5\6` like the release (the later demos have `PK`).
+  - The same five levels; `Rules.txt` starts in `Demo/Demo Start Temple.zax` with `Default Player Model=Crater`.
+  - Developer leftovers: `Test Enumerate/` (Bill, Ted, Wall 1/2: one placeholder "!Unknown Model" in the old frame type 0x25, `zax-formats/docs/FORMATS.md` 5.4; a `Rules.txt` with the map "Show Off"), `QuestMode.ZGT` of 117 bytes, `Health is low.quips`.
 
 ### Build 1314 (Chinese Simplified)
 
