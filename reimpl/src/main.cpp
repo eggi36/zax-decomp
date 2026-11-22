@@ -199,14 +199,22 @@ void *original_address(DWORD address)
     return at<void *>(address);
 }
 
+// Without a trampoline original_address() returns the hooked site, so a caller of the original would land in its own
+// replacement: said in the log (review 2026-11-14 #8; 11,572 hooks of which few have a length, far below MAX_HOOKS)
 static void build_trampoline(const Hook &h)
 {
-    if (!h.length || g_num_trampolines >= MAX_HOOKS)
+    if (!h.length)
         return;
+    if (g_num_trampolines >= MAX_HOOKS) {
+        log("No trampoline for %s (0x%x): MAX_HOOKS (%d) reached, its original is not callable", h.name, h.address, MAX_HOOKS);
+        return;
+    }
     if (!g_trampoline_memory)
         g_trampoline_memory = (BYTE *)VirtualAlloc(nullptr, MAX_HOOKS * TRAMPOLINE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!g_trampoline_memory)
+    if (!g_trampoline_memory) {
+        log("No trampoline for %s (0x%x): no memory for the trampolines", h.name, h.address);
         return;
+    }
     BYTE *t = g_trampoline_memory + g_num_trampolines * TRAMPOLINE_SIZE;
     memcpy(t, at<void *>(h.address), h.length);
     if (h.call_at) {   // relative call: same target from the trampoline
@@ -454,17 +462,22 @@ static void start(HINSTANCE inst)
         log("NetGraphs: the network traffic graphs are on (0x6d00ec = 1)");
     }
 
+    // /Original as a switch of its own (a map path or other value containing the text no longer counts; review
+    // 2026-11-14 #8): after the start, a blank or a quote, followed by the end, a blank or a quote
     const char *cmd = GetCommandLineA();
     for (const char *p = cmd; *p; p++)
-        if (starts_with(p, "/Original", 9)) {
+        if (starts_with(p, "/Original", 9) && (p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '"') &&
+            (!p[9] || p[9] == ' ' || p[9] == '\t' || p[9] == '"')) {
             log("/Original: no hooks installed");
             start_checks(check_after_ms, false, false, only);
             return;
         }
-    char disabled[1024];
-    GetPrivateProfileStringA("Reimpl", "Disable", "", disabled, sizeof disabled, ini);
+    static char disabled[32768];
+    const DWORD disabled_length = GetPrivateProfileStringA("Reimpl", "Disable", "", disabled, sizeof disabled, ini);
     if (disabled[0])
-        log("Disabled in Zax-Reimpl.ini: %s", disabled);
+        log("Disabled in Zax-Reimpl.ini: %.900s", disabled);   // the line (wvsprintfA: at most 1024 characters)
+    if (disabled_length >= sizeof disabled - 2)
+        log("Warning: [Reimpl] Disable is longer than %u characters and was cut", (unsigned)sizeof disabled - 2);
     bool string_ctor = false;
     g_coverage = GetPrivateProfileIntA("Reimpl", "Coverage", 0, ini) && coverage_init(hooks, count);
     for (int i = 0; i < count; i++) {

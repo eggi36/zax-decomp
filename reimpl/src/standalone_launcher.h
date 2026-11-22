@@ -9,6 +9,6 @@ namespace zax::launcher {
 void install();                // loader.cpp, once the function table holds the replacements
 bool show_fps();               // /ShowFPS: the frame counter on whatever Zax.CFG says
 bool debug_draw();             // /DebugDraw: the draw pass calls each part's slot 29 after slot 30
-void add_load_map(BYTE *menu); // the game menu's "Load Map" button (unless /NoLoadMap), before "End Game"
+void add_load_map(BYTE *menu); // the game menu's "Load Map" button (only with /LoadMap), before "End Game"
 }  // namespace zax::launcher
 #endif

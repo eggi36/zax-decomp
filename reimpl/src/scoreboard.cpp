@@ -381,11 +381,16 @@ static DWORD THISCALL Scoreboard_Read(BYTE *self, void *packet)
         ptr_array_remove_at(self, i);
         mark(self);
     }
+    // the packet argument's slot holds every new row (0x567058/0x56705e, added through its address) and then each
+    // row's ping word (0x5670e8): a short read keeps the last new row's low word (the packet's without one), then
+    // the ping before
+    DWORD slot = ptrv(packet);
     while (dw(self, 8) < rows) {
         BYTE *r = static_cast<BYTE *>(heap_alloc(0x1c));
         if (r)
             r = zax::fn<BYTE *(THISCALL *)(void *)>(0x567270)(r);
-        vcall<DWORD>(self, 2, &r);
+        slot = ptrv(r);
+        vcall<DWORD>(self, 2, &slot);
         mark(self);
     }
     zax::fn<void(THISCALL *)(void *)>(0x5673d0)(self);
@@ -399,9 +404,8 @@ static DWORD THISCALL Scoreboard_Read(BYTE *self, void *packet)
         pk_ptr(fn_addr(READ_DWORD), packet, r + 0xc);
         pk_ptr(fn_addr(READ_DWORD), packet, r + 0x10);
         pk_ptr(fn_addr(READ_DWORD), packet, r + 0x14);
-        DWORD ping = ptrv(packet);   // the original reads the word into its packet argument's slot
-        pk_ptr(fn_addr(READ_WORD), packet, &ping);
-        dw(r, 0x18) = (DWORD)(int)(short)ping;
+        pk_ptr(fn_addr(READ_WORD), packet, &slot);
+        dw(r, 0x18) = (DWORD)(int)(short)slot;
     }
     BYTE *order = self + 0x10;
     const DWORD n = dw(self, 8);

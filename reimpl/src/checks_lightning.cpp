@@ -69,11 +69,20 @@ DWORD THISCALL rec_read_byte(void *p, BYTE *out)
     ev('r', ptrv(p), *out);
     return invcheck::result(7);
 }
+// Word reads whose bit is set in g_short_words (by the word's index in the case) are short: the destination is left
+// as it is (NetPacket_ReadWord 0x520510 at the packet's end), the logged value is what the destination holds
+DWORD g_short_words;
+int g_nword;
 DWORD THISCALL rec_read_word(void *p, BYTE *out)
 {
-    out[0] = g_reads[g_nread++ % 24];
-    out[1] = g_reads[g_nread++ % 24];
-    ev('w', ptrv(p), out[0] | out[1] << 8);
+    const bool short_read = g_nword < 32 && (g_short_words >> g_nword & 1);
+    g_nword++;
+    if (!short_read) {
+        out[0] = g_reads[g_nread % 24];
+        out[1] = g_reads[(g_nread + 1) % 24];
+    }
+    g_nread += 2;
+    ev(short_read ? 's' : 'w', ptrv(p), out[0] | out[1] << 8);
     return invcheck::result(8);
 }
 DWORD THISCALL rec_register(void *p, void *r, const char *name)
@@ -280,6 +289,9 @@ void check_blocks(Tally &t)
             g_reads[(random() % 8) + 10] |= 0x80;   // the opaque bit somewhere around the colours
         const int what = (int)rnd(4);
         const DWORD flag = random() & 0xffffff01;
+        // ReadBlock (case 1) with short word reads into the packet argument's slot (review 5 L3-F1): the base's x and
+        // y (words 0, 1, 0x571780) and the second word (3, 0x4ff9e8); the others go to locals of the exe's frame
+        const DWORD short_words = what == 1 && rnd(2) ? (DWORD)rnd(8) | (rnd(2) ? 8u : 0u) : 0u;
         unsigned h[2];
         DWORD eax[2];
         for (int side = 0; side < 2; side++) {
@@ -287,6 +299,8 @@ void check_blocks(Tally &t)
             g_obj = o;
             invcheck::log_reset(side);
             g_nread = 0;
+            g_nword = 0;
+            g_short_words = short_words & 0xb;
             Patches p;
             p.add(0x520820, (void *)&rec_write_byte);
             p.add(0x5209c0, (void *)&rec_write_word);
@@ -311,6 +325,7 @@ void check_blocks(Tally &t)
             }
             invcheck::side_end(side);
             p.clear();
+            g_short_words = 0;
             h[side] = fnv(fnv(2166136261u, o + 0x4c, 0x18), o + 0x8c, 0x28);
             g_obj = nullptr;
             delete_object(o);

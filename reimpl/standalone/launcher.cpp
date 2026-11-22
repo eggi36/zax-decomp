@@ -9,7 +9,7 @@
 // import slot of DispatchMessageA is replaced, and the reimplemented game menu and frame counter ask this file
 // (standalone_launcher.h). The behaviour, the order and the log lines (Zax-Launcher.log, Zax-Debug.log) are the DLL's;
 // the checks of the exe's bytes are gone (there are none to check). Command line as for Zax-Launcher.dll:
-//   /Map "Act 1/M1M2/01 Main" /Spawn "Game Start" /Difficulty Normal /NoLoadMap /Cheats /DebugLog /ShowFPS /NetGraphs
+//   /Map "Act 1/M1M2/01 Main" /Spawn "Game Start" /Difficulty Normal /LoadMap /Cheats /DebugLog /ShowFPS /NetGraphs
 //   /DebugDraw /ShowHidden /DrawOutlines /AltDirtyDraw /NoEntryDraw
 // (/NetGraphs and the draw bytes are set as the DLL sets them, through the layer, where the reimplemented code reads
 // them; /DebugDraw is asked by the reimplemented draw pass Layer_DrawPass instead of the DLL's patch at 0x4e8b3c)
@@ -372,19 +372,22 @@ void install_main_menu()
 bool show_fps() { return g_show_fps; }
 bool debug_draw() { return g_debug_draw; }
 
-// Called by the reimplemented game menu constructor before "End Game" (where the DLL jumps in at 0x5bfe14)
+// Called by the reimplemented game menu constructor before "End Game" (where the DLL jumps in at 0x5bfe14). As
+// zax-launcher's add_load_map: no world, no local player object or no button leaves the menu without it.
 void add_load_map(BYTE *menu)
 {
     if (!g_load_map)
         return;
     void *world = *glob<void **>(WORLD);
-    void *obj = reinterpret_cast<void *(THISCALL *)(void *)>(static_cast<uintptr_t>(slot(world, VT_LOCAL_PLAYER)))(world);
-    if (reinterpret_cast<char(THISCALL *)(void *)>(static_cast<uintptr_t>(slot(obj, VT_IS_CLIENT)))(obj))
+    void *obj = world ? reinterpret_cast<void *(THISCALL *)(void *)>(static_cast<uintptr_t>(slot(world, VT_LOCAL_PLAYER)))(world) : nullptr;
+    if (!obj || reinterpret_cast<char(THISCALL *)(void *)>(static_cast<uintptr_t>(slot(obj, VT_IS_CLIENT)))(obj))
         return;
     void *button = fn<void *(__fastcall *)(DWORD)>(ALLOC)(BUTTON_SIZE);
     if (button)
         button = fn<void *(THISCALL *)(void *, void *, void *, int)>(BUTTON_CTOR)(button, menu, glob<void *>(LABEL_LOAD_MAP), 0);
     *reinterpret_cast<void **>(menu + MENU_LOAD_MAP) = button;
+    if (!button)
+        return;
     log_line("Game menu: button \"%s\" created", fn<const char *(THISCALL *)(void *)>(CSTRING_CSTR)(glob<void *>(LABEL_LOAD_MAP)));
     fn<void(THISCALL *)(void *, void *, int, int, int, int, int)>(ADD_CONTROL)(menu, button, 8, 0, -1000, -1000, 0);
 }
@@ -399,9 +402,9 @@ void install()
 
     const char *cmd = GetCommandLineA();
     log_line("Command line: %s", cmd);
-    if (has_switch(cmd, "/NoLoadMap")) {
-        log_line("Game menu: Load Map button disabled (/NoLoadMap)");
-    } else {
+    // The game menu's "Load Map" button only on request, as zax-launcher since 2026-11-07 (the original Zax.exe has
+    // none); /NoLoadMap, the switch before, is the default now and needs no handling
+    if (has_switch(cmd, "/LoadMap")) {
         g_load_map = true;
         log_line("Game menu: Load Map button enabled");
     }

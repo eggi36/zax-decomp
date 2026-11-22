@@ -57,10 +57,25 @@ DWORD THISCALL p_block(Fake *p, void *reader, DWORD kind) { ev(0x200, p->id, ptr
 template <int K> DWORD THISCALL p_write(Fake *p, DWORD v) { ev(0x210 + K, p->id, K == 1 ? v & 0xffff : K == 2 ? v : v & 0xff); return random(); }
 DWORD THISCALL p_write_text(Fake *p, const char *t) { ev(0x218, p->id, t ? fnv_text(2166136261u, t) : 0); return random(); }
 template <int K> DWORD THISCALL p_write_token(Fake *p, DWORD v, void *table) { ev(0x220 + K, p->id, K == 1 ? v & 0xffff : v, ptrv(table)); return random(); }
+// Word reads whose bit is set in g_short_words (by the word's index since the case set it) are short: the
+// destination keeps what it held (Scoreboard::Read's pings, review 5 L3-S4: the packet argument's slot, which keeps
+// the ping before; the first ping's slot holds a new row's pointer, so its bit is never set)
+DWORD g_short_words;
+int g_nwords;
 template <int K, int BYTES> DWORD THISCALL p_read(Fake *p, void *out)
 {
     // always read: where nothing is left the originals keep stack contents the reimplementation cannot know
     const DWORD v = next_value();
+    if (K == 1) {
+        const bool s = g_nwords < 32 && (g_short_words >> g_nwords & 1);
+        g_nwords++;
+        if (s) {
+            WORD kept;
+            memcpy(&kept, out, 2);
+            ev(0x238, p->id, kept);
+            return random();
+        }
+    }
     memcpy(out, &v, BYTES);
     ev(0x230 + K, p->id, v);
     return random();
@@ -888,7 +903,14 @@ void run_board(BoardFn f)
         break;
     }
     case B_WRITE: if (made) at<T1>(0x566ea0)(b, ptrv(packet)); break;
-    case B_READ: if (made) r = at<T1>(0x566fd0)(b, ptrv(packet)); break;
+    case B_READ:
+        if (made) {
+            g_nwords = 0;
+            g_short_words = rnd(2) ? random() & ~1u : 0;
+            r = at<T1>(0x566fd0)(b, ptrv(packet));
+            g_short_words = 0;
+        }
+        break;
     case B_FILL: at<T0>(0x5bae00)(w.other); break;
     default: break;
     }

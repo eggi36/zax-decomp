@@ -153,15 +153,14 @@ BYTE THISCALL Flip(BYTE *self)   // 0x5693a0
 // ---- The mode list --------------------------------------------------------------------------------------------------
 
 // Experiment "higher resolutions" (docs/DECOMPILATION.md, "Higher resolutions: experiment"; not the original's
-// behaviour): [Reimpl] ExtraModes=1024x768,1280x960 in Zax-Reimpl.ini, or the environment variable
-// ZAX_REIMPL_EXTRA_MODES that Zax-Launcher.exe /Resolution sets, lets these sizes into the mode list as well (without
-// the 4:3 test, they are listed explicitly). Empty (the default): the callback is exactly the original's. Read once
-// when the hook table is built (before the game runs); with a list every enumerated mode is logged.
+// behaviour): [Reimpl] ExtraModes=1024x768,1280x960 in Zax-Reimpl.ini lets these sizes into the mode list as well
+// (without the 4:3 test, they are listed explicitly). Empty (the default): the callback is exactly the original's. Read
+// once when the hook table is built (before the game runs); with a list every enumerated mode is logged. Only the ini
+// entry (review 2026-11-21: the environment variable ZAX_REIMPL_EXTRA_MODES, read until then, was set by no launcher
+// any more, and a stale one changed the mode list without any entry).
 constexpr int MAX_EXTRA = 8;
 DWORD g_extra[MAX_EXTRA][2];
 int g_extra_count;
-
-WINIMPORT DWORD WINAPI GetEnvironmentVariableA(const char *name, char *out, DWORD size);
 
 void parse_extra_modes(const char *p)
 {
@@ -195,9 +194,6 @@ void read_extra_modes()
     lstrcatA(ini, "Zax-Reimpl.ini");
     GetPrivateProfileStringA("Reimpl", "ExtraModes", "", text, sizeof text, ini);
     parse_extra_modes(text);
-    const DWORD n = GetEnvironmentVariableA("ZAX_REIMPL_EXTRA_MODES", text, sizeof text);
-    if (n && n < sizeof text)
-        parse_extra_modes(text);
 }
 
 bool extra_mode(DWORD w, DWORD h)

@@ -524,14 +524,16 @@ static int set_render_height(Entity *e, int h)
     return e->render_height;
 }
 
-// 0x489230 (fastcall: ecx the packet, edx the entity): reads what 0x4890c0 wrote
-void __fastcall Entity::ReadPosition(void *packet, Entity *e, BYTE height)
+// 0x489230 (fastcall: ecx the packet, edx the entity, the height flag a dword on the stack, its low byte
+// tested): reads what 0x4890c0 wrote. The height word is read into the flag's own slot (0x4892e9), so a short
+// read keeps the flag's low word (the only caller 0x48ef40 pushes 1).
+void __fastcall Entity::ReadPosition(void *packet, Entity *e, DWORD height)
 {
     DWORD v;
     read_dword(packet, &v);
     read_position_word(e, v);
-    if (height) {
-        WORD w;
+    if ((BYTE)height) {
+        WORD w = (WORD)height;
         read_word(packet, &w);
         set_render_height(e, (short)w);
     }
@@ -612,7 +614,7 @@ void THISCALL Entity::ReadBlock(Entity *self, void *packet)
     const DWORD mode = *glob<DWORD *>(BASE_READ_MODE);
     if (mode == 1) {
         self->flags = 0x8a20000;
-        DWORD v;
+        DWORD v = (DWORD)(uintptr_t)packet;   // read into the packet argument's slot (0x489702)
         read_dword(packet, &v);
         read_position_word(self, v);
         reader_sequence(self, 0);
@@ -624,7 +626,9 @@ void THISCALL Entity::ReadBlock(Entity *self, void *packet)
     DWORD v;
     read_dword(packet, &v);
     read_position_word(self, v);
-    WORD w;
+    // the packet argument's slot holds v & 0x7ff (0x489812) when the height word is read into it (0x48988b), then
+    // each hue byte (stored back zero-extended, 0x489933): a short read keeps the word's low byte or the byte before
+    WORD w = (WORD)(v & 0x7ff);
     read_word(packet, &w);
     fn<int(THISCALL *)(Entity *, int)>(0x48b6b0)(self, (short)w);
     BYTE b;
@@ -634,7 +638,7 @@ void THISCALL Entity::ReadBlock(Entity *self, void *packet)
         return;
     BYTE *h = static_cast<BYTE *>(hue_holder_new());
     vcall<void>(h, 19);
-    BYTE c;
+    BYTE c = (BYTE)w;
     read_byte(packet, &c);
     member<float>(h, 0xc) = (float)((long double)(int)c * fconst(F_360) / fconst(F_255B));
     read_byte(packet, &c);
@@ -1405,17 +1409,20 @@ DWORD THISCALL Animated::WriteBlock(Animated *self, void *packet, BYTE header)
 }
 
 // The facing angle byte (times 2 pi / 255) into the movement and the aiming angle (slots 104, 103), and
-// the frame byte (the locked frame kept, 0 beyond the sequence's frames) as the readers do
-static void read_angle_and_frame(Animated *e, void *packet, BYTE *s)
+// the frame byte (the locked frame kept, 0 beyond the sequence's frames) as the readers do. The exe reads the angle
+// into `angle`'s slot (the packet argument's in the short block 0x48ef63, a local in the complete one 0x48f042) and
+// keeps it zero-extended in the slot the frame byte is read into next (0x48ef7c/0x48efc7, 0x48f05c/0x48f0a3): a
+// short read keeps the slot's byte. `slot` is that second slot, the frame byte left in it.
+static void read_angle_and_frame(Animated *e, void *packet, BYTE *s, BYTE &angle, BYTE &slot)
 {
     if (member<DWORD>(s, 0x4c) > 1) {
-        BYTE b;
-        read_byte(packet, &b);
-        vcall<void>(e, 104, (float)((long double)(int)b * fconst(F_ANGLE_STEP)), 1);
-        vcall<void>(e, 103, (float)((long double)(int)b * fconst(F_ANGLE_STEP)), 1);
+        read_byte(packet, &angle);
+        slot = angle;
+        vcall<void>(e, 104, (float)((long double)(int)angle * fconst(F_ANGLE_STEP)), 1);
+        vcall<void>(e, 103, (float)((long double)(int)angle * fconst(F_ANGLE_STEP)), 1);
     }
     if (member<DWORD>(s, 0x48) > 1) {
-        BYTE b;
+        BYTE &b = slot;
         read_byte(packet, &b);
         DWORD i = b;
         if (e->aflags & 0x10)
@@ -1440,15 +1447,18 @@ void THISCALL Animated::ReadBlock(Animated *self, void *packet)
             self->flags = 0x8a20000;
         Entity::ReadPosition(packet, self, 1);
         fn<void(THISCALL *)(void *, DWORD)>(0x48b120)(self, 0);
-        read_angle_and_frame(self, packet, static_cast<BYTE *>(Entity::SequenceObject(self)));
+        BYTE angle = (BYTE)(DWORD)(uintptr_t)packet, slot;
+        read_angle_and_frame(self, packet, static_cast<BYTE *>(Entity::SequenceObject(self)), angle, slot);
         return;
     }
     fn<void(THISCALL *)(void *, void *)>(0x4896e0)(self, packet);
-    read_angle_and_frame(self, packet, static_cast<BYTE *>(Entity::SequenceObject(self)));
-    BYTE f;
+    BYTE angle, slot;
+    read_angle_and_frame(self, packet, static_cast<BYTE *>(Entity::SequenceObject(self)), angle, slot);
+    // the flags byte goes into the packet argument's slot (0x48f0fa), the fade byte into the frame byte's (0x48f10e)
+    BYTE f = (BYTE)(DWORD)(uintptr_t)packet;
     read_byte(packet, &f);
     if (f & 1) {
-        BYTE g;
+        BYTE &g = slot;
         read_byte(packet, &g);
         self->fade = (float)((long double)(int)g * fconst(F_1_255));
     }

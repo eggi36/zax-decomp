@@ -3,7 +3,7 @@
 # Compiled with clang and the MSVC ABI (i386-pc-windows-msvc) so vtables, destructors, struct
 # layout and calling conventions match those of Zax.exe (VC++ 6); no Windows SDK needed
 # (src/win32.h). Linked with zig (ships lld and the import libraries).
-# Needs: brew install llvm zig. Other clang: CLANG=/path/clang.
+# Needs: brew install llvm@22 zig (clang 22 and zig 0.17.0, checked below). Other clang: CLANG=/path/clang.
 # The launcher loads the DLL if it sits next to Zax.exe (/Original skips the hooks).
 # Usage: reimpl/build.sh [output dir]   (default: out/reimpl)
 #        reimpl/build.sh --exe [output dir]   the standalone exe Zax-Standalone.exe instead (default: out/standalone;
@@ -34,8 +34,17 @@ if [ "$1" = --exe ]; then MODE=exe; shift; fi
 DEFAULT_OUT=../out/reimpl
 [ $MODE = exe ] && DEFAULT_OUT=../out/standalone
 OUT=$(mkdir -p "${1:-$DEFAULT_OUT}" && cd "${1:-$DEFAULT_OUT}" && pwd)
-CLANG=${CLANG:-$(ls -d /opt/homebrew/opt/llvm*/bin/clang 2>/dev/null | sort -V | tail -1)}
-[ -x "$CLANG" ] || { echo "clang not found (brew install llvm or CLANG=...)" >&2; exit 1; }
+CLANG=${CLANG:-$(ls -d /opt/homebrew/opt/llvm@22/bin/clang 2>/dev/null || ls -d /opt/homebrew/opt/llvm*/bin/clang 2>/dev/null | sort -V | tail -1)}
+[ -x "$CLANG" ] || { echo "clang not found (brew install llvm@22 or CLANG=...)" >&2; exit 1; }
+# The fidelity proofs (the objects compared, the stack slots read "as the stack had them", the clang 22 miscompile worked
+# around: docs/DECOMPILATION.md 5 "Reproducible builds", 16) hold for clang 22 and zig 0.17.0: another version stops the
+# build (review 2026-11-21); ZAX_ANY_TOOLCHAIN=1 builds anyway, with a note.
+CLANG_MAJOR=$("$CLANG" --version 2>/dev/null | sed -n 's/.*clang version \([0-9]*\)\..*/\1/p' | head -1)
+ZIG_VERSION=$(zig version 2>/dev/null || true)
+if [ "$CLANG_MAJOR" != 22 ] || [ "$ZIG_VERSION" != 0.17.0 ]; then
+  echo "toolchain: clang ${CLANG_MAJOR:-?} ($CLANG), zig ${ZIG_VERSION:-?}; the proofs need clang 22 and zig 0.17.0" >&2
+  [ "$ZAX_ANY_TOOLCHAIN" = 1 ] || exit 1
+fi
 TMP=$(mktemp -d)
 trap '[ -n "$ZAX_KEEP_TMP" ] && mkdir -p "$ZAX_KEEP_TMP" && cp -R "$TMP"/. "$ZAX_KEEP_TMP"/; rm -rf "$TMP"' EXIT
 # x87 instead of SSE: the exe computes with the FPU (80 bit internally), the reimplementation must

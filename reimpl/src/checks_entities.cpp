@@ -597,9 +597,51 @@ DWORD next_read()
     default: return g_rnext;
     }
 }
-DWORD THISCALL rec_read_dword(void *p, DWORD *out) { *out = next_read(); ev('r', tag(ptrv(p)), *out); return 1; }
-DWORD THISCALL rec_read_word(void *p, WORD *out) { *out = (WORD)next_read(); ev('w', tag(ptrv(p)), *out); return 1; }
-DWORD THISCALL rec_read_byte(void *p, BYTE *out) { *out = (BYTE)next_read(); ev('y', tag(ptrv(p)), *out); return 1; }
+// Reads (dword, word and byte, counted together since the case set the mask) whose bit is set in g_short_reads are
+// short: the destination is left as it is (NetPacket_Read* at the packet's end); the stream of values goes on
+DWORD g_short_reads;
+int g_nreads;
+bool take_short()
+{
+    const bool s = g_nreads < 32 && (g_short_reads >> g_nreads & 1);
+    g_nreads++;
+    return s;
+}
+DWORD THISCALL rec_read_dword(void *p, DWORD *out)
+{
+    const DWORD v = next_read();
+    const bool s = take_short();
+    if (!s)
+        *out = v;
+    ev(s ? 'R' : 'r', tag(ptrv(p)), *out);
+    return 1;
+}
+DWORD THISCALL rec_read_word(void *p, WORD *out)
+{
+    const DWORD v = next_read();
+    const bool s = take_short();
+    if (!s)
+        *out = (WORD)v;
+    ev(s ? 'W' : 'w', tag(ptrv(p)), *out);
+    return 1;
+}
+DWORD THISCALL rec_read_byte(void *p, BYTE *out)
+{
+    const DWORD v = next_read();
+    const bool s = take_short();
+    if (!s)
+        *out = (BYTE)v;
+    ev(s ? 'Y' : 'y', tag(ptrv(p)), *out);
+    return 1;
+}
+// The next n values of the reads' stream, the stream left as it was
+void peek_reads(DWORD *v, int n)
+{
+    const DWORD saved = g_rnext;
+    for (int k = 0; k < n; k++)
+        v[k] = next_read();
+    g_rnext = saved;
+}
 void THISCALL rec_read_block(void *p) { ev('k', tag(ptrv(p))); }
 void *__cdecl rec_take_object()
 {
@@ -1102,6 +1144,35 @@ constexpr int NOPS = 96;
 int g_op;
 bool g_trace = false;
 
+// Review 5 (L3-S1..S3): short reads into the argument slots of the block readers. The masks name only the reads that
+// go into an argument slot (or a slot an earlier read of that chain filled); the others go to uninitialised locals of
+// the exe's frame, another kind of case. The sequence object's angle and frame counts (+0x4c, +0x48) decide which
+// bytes the animated reader reads: looked up beforehand with the sequence the reader will use.
+void sequence_counts(Entity *e, DWORD sequence, DWORD &angles, DWORD &frames)
+{
+    const DWORD saved = e->sequence;
+    e->sequence = sequence;
+    const BYTE *s = reinterpret_cast<const BYTE *>(at<DWORD(THISCALL *)(void *)>(0x48b590)(e));
+    e->sequence = saved;
+    angles = s ? *reinterpret_cast<const DWORD *>(s + 0x4c) : 0;
+    frames = s ? *reinterpret_cast<const DWORD *>(s + 0x48) : 0;
+}
+// Entity::ReadBlock 0x4896e0 in mode 0 from read index `at`: the dword (a local), the word (the packet slot), the
+// sequence byte (a local), with its bit 0 the six hue bytes (the packet slot after the word). Returns the allowed
+// short reads and sets the sequence the block gives; `next` the index after it.
+DWORD base_block_shorts(const DWORD *v, int at, DWORD &sequence, int &next)
+{
+    DWORD m = random() % 2 ? 1u << (at + 1) : 0;
+    const BYTE b = (BYTE)v[at + 2];
+    next = at + 3;
+    if (b & 1) {
+        m |= (random() % 64) << (at + 3);
+        next += 6;
+    }
+    sequence = b >> 1;
+    return m;
+}
+
 // One operation on a random fake entity; eax mask per function
 DWORD slot_case(DWORD &mask)
 {
@@ -1148,15 +1219,30 @@ DWORD slot_case(DWORD &mask)
     case 9: at<F1>(0x488560)(e, x); break;
     case 10: at<F0>(0x488cf0)(e); break;
     case 11: at<FAST>(0x4890c0)(pk, e, random() % 2); break;
-    case 12: at<FAST>(0x489230)(pk, e, random() % 2); break;
+    case 12: {
+        // the height flag a dword (its low byte tested); the word short (read into the flag's slot) at times
+        const DWORD height = random() % 3 ? random() % 2 : random();
+        g_nreads = 0;
+        g_short_reads = (height & 0xff) && random() % 2 ? 2u : 0u;
+        at<FAST>(0x489230)(pk, e, height);
+        g_short_reads = 0;
+        break;
+    }
     case 13: ensure_model(i), r = at<F2>(0x4893b0)(e, ptrv(pk), random() % 3 ? 1 : 0), mask = 0xffffffff; break;
     case 14: {
-        *at<DWORD *>(BASE_READ_MODE) = random() % 3;
+        const DWORD mode = random() % 3;
+        *at<DWORD *>(BASE_READ_MODE) = mode;
         if (random() % 2)
             ensure_sequence(i);
         else
             e->sequence = 0xffffffff;
+        DWORD v[12], sequence;
+        int next;
+        peek_reads(v, 12);
+        g_nreads = 0;
+        g_short_reads = mode == 1 ? random() % 2 : mode == 0 && random() % 2 ? base_block_shorts(v, 0, sequence, next) : 0;
         at<F1>(0x4896e0)(e, ptrv(pk));
+        g_short_reads = 0;
         break;
     }
     case 15: at<F0>(0x489fb0)(e); break;
@@ -1252,10 +1338,51 @@ DWORD slot_case(DWORD &mask)
     case 65: r = at<F1>(0x48ec40)(e, random() % 3 ? random() % 2 : random()), mask = 0xffffffff; break;
     case 66: ensure_sequence(i), r = at<F2>(0x48ec70)(e, ptrv(pk), random() % 3 ? 1 : 0), mask = 0xffffffff; break;
     case 67: {
-        *at<DWORD *>(ANIMATED_READ_MODE) = random() % 4;
-        *at<DWORD *>(BASE_READ_MODE) = random() % 3;
+        const DWORD amode = random() % 4, bmode = random() % 3;
+        *at<DWORD *>(ANIMATED_READ_MODE) = amode;
+        *at<DWORD *>(BASE_READ_MODE) = bmode;
         ensure_sequence(i, 128);
+        DWORD v[20];
+        peek_reads(v, 20);
+        DWORD m = 0, angles, frames, sequence = 0;
+        int next = 0;
+        bool known = true;
+        if (amode == 1 || amode == 2) {
+            // the short block: the position with height (the word into the flag's slot, 1), the angle byte into the
+            // packet slot, the frame byte into the slot the angle was kept in
+            sequence_counts(e, 0, angles, frames);
+            m = random() % 2 ? 2u : 0u;
+            next = 2;
+            if (angles > 1) {
+                m |= (random() % 4) << next;   // the angle, then the frame (only after an angle)
+                if (frames <= 1)
+                    m &= ~(2u << next);
+            }
+        } else if (amode == 0 && bmode == 0) {
+            m = base_block_shorts(v, 0, sequence, next);
+            sequence_counts(e, sequence, angles, frames);
+            const bool angle = angles > 1, frame = frames > 1;
+            next += angle;   // the angle into a local: never short
+            if (frame) {
+                if (angle && random() % 2)
+                    m |= 1u << next;
+                next++;
+            }
+            // the flags byte into the packet slot, the fade byte into the frame byte's slot (after an angle or frame)
+            const bool f_short = random() % 2;
+            const BYTE f = f_short ? (BYTE)ptrv(pk) : (BYTE)v[next];
+            if (f_short)
+                m |= 1u << next;
+            next++;
+            if ((f & 1) && (angle || frame) && random() % 2)
+                m |= 1u << next;
+        } else {
+            known = false;
+        }
+        g_nreads = 0;
+        g_short_reads = known && random() % 2 ? m : 0;
         at<F1>(0x48ef00)(e, ptrv(pk));
+        g_short_reads = 0;
         break;
     }
     case 68: r = at<F0>(0x48f180)(e), mask = 0xffffffff; break;

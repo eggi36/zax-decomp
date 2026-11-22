@@ -289,6 +289,17 @@ void check_find(Tally &t)
 
 // ---- Opacity, levels -----------------------------------------------------------------------------------------------
 
+// A stream whose read (slot 3) gives nothing: the destination keeps what it held (a stream at its end). One object for
+// both sides, so the stream argument's bits are the same on both (review 5 L3-F3: ReadOpacity reads into that slot)
+DWORD THISCALL short_stream_read(FakeStream *s, void *, DWORD n)
+{
+    s->read_from = n;
+    s->calls[1]++;
+    return 0;
+}
+DWORD g_short_stream_vtable[4];
+FakeStream g_short_stream;
+
 void check_opacity(Tally &t)
 {
     g_seed = 0x433be0;
@@ -308,9 +319,17 @@ void check_opacity(Tally &t)
             memcpy(f->data, &o, 4);
         }
         const DWORD op = (DWORD)k % 3;
-        run_sides(t, g_hooks, "opacity", [&](int side) -> DWORD {
+        const bool short_read = op == 2 && rnd(3) == 0;
+        run_sides(t, g_hooks, short_read ? "opacity, short read" : "opacity", [&](int side) -> DWORD {
             void *m = object<void>(side, mode);
             FakeStream *f = object<FakeStream>(side, stream);
+            if (short_read) {
+                init_fake_stream(&g_short_stream);
+                memcpy(g_short_stream_vtable, g_fake_stream_vtable, sizeof g_short_stream_vtable);
+                g_short_stream_vtable[3] = ptrv(ptr(&short_stream_read));
+                g_short_stream.vftable = ptrv(g_short_stream_vtable);
+                f = &g_short_stream;
+            }
             switch (op) {
             case 0: exe<void>(0x433be0, m, float_bits(o)); return 0;
             case 1: return exe<DWORD>(0x432f90, m, f);

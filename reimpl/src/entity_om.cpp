@@ -14,8 +14,9 @@
 //    scaled by 1/0.7128 before and by 0.7128 after, the oval of the view), through the point buffer
 //    0x711120 and Polygon_SetFromBuffer; only again when the angle changed.
 //  - 49 (set the polygon): the polygon turned back by the angle becomes CEntityBase's.
-//  - 67 (collision: a1, the point, a3, a4): "hit in the eye" while the angle from the centre to the point,
-//    less the allowed angle, lies within plus or minus the tolerance of the facing angle; the
+//  - 67 (collision: a1, the point, a3, a4): "hit in the eye" while the angle from the centre (LayerPart_Position
+//    0x4fb0a0: the turned polygon's centre (slot 48 +0x20/+0x24) plus the offset (slot 50), without a polygon the
+//    position, slot 43) to the point, less the allowed angle, lies within plus or minus the tolerance of the facing angle; the
 //    destructable's collision 0x48cb90 then runs with the flag set (slot 100 gives the damage only then).
 //  - 100 (damage scale: value, b): the value while hit in the eye, otherwise 0.
 //  - 104 (facing: angle, b): a changed angle is set (0x48fa00) and taken back when the turned Om overlaps

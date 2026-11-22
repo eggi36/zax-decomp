@@ -1087,6 +1087,7 @@ void THISCALL AnimatedLine::ReadBlock(AnimatedLine *self, void *packet)
 {
     base_read_block(self, packet);
     WORD r[4];
+    r[3] = (WORD)(uintptr_t)packet;   // the fourth word is read into the packet argument's slot (0x493315)
     DWORD c = 0;
     for (WORD &w : r)
         read_word(packet, &w);

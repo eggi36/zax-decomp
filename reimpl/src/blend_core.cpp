@@ -117,7 +117,8 @@ DWORD THISCALL BlendMode_WriteOpacity(CBlendMode *m, void *stream) { return vcal
 // 0x432fb0 (slot 5; stream): 4 bytes read (slot 3), then as SetOpacity (the value stored through fst)
 void THISCALL BlendMode_ReadOpacity(CBlendMode *m, void *stream)
 {
-    float v;
+    // read into the stream argument's slot (lea edx, [ebp + 8]): a short read keeps the pointer's bits as the opacity
+    float v = raw_float((DWORD)(uintptr_t)stream);
     vcall<DWORD>(stream, 3, &v, 4);
     const long double l = fld(v);
     m->opacity = fstp(l);

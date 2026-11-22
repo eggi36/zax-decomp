@@ -370,6 +370,92 @@ DWORD holder_case(DWORD &mask)
 // The game's generator for the unique ids (counter, two indices, the table): saved and restored
 SavedBytes g_generator;
 
+// ReadBinary 0x4f0160 on a scripted file that ends early (review 5 L3-F4): the stand-ins of FileBuf_ReadDword and
+// FileBuf_ReadByte give the script's values or, short, leave the destination; the layer's constructor and LoadBinary
+// are stand-ins too (a layer read binary alone cannot be deleted, see real_case). The presence byte goes into the
+// file argument's slot: a short read keeps the pointer's low byte, then the byte before. The file is a fake pointer
+// with a chosen low byte (0 or not); the first dword (the world's layer index) is always short.
+struct ShortScript {
+    DWORD values[8];
+    DWORD short_mask;
+    int n;
+};
+ShortScript g_script;
+bool script_next(DWORD *v)
+{
+    const int i = g_script.n++;
+    if (i < 8 && !(g_script.short_mask >> i & 1)) {
+        *v = g_script.values[i];
+        return true;
+    }
+    return false;
+}
+DWORD THISCALL short_read_dword(void *f, DWORD *out)
+{
+    DWORD v;
+    const bool got = script_next(&v);
+    if (got)
+        *out = v;
+    ev('d', got, rel(ptrv(f)), got ? v : 0);
+    return got;
+}
+DWORD THISCALL short_read_byte(void *f, BYTE *out)
+{
+    DWORD v;
+    const bool got = script_next(&v);
+    if (got)
+        *out = (BYTE)v;
+    ev('y', got, rel(ptrv(f)), *out);
+    return got;
+}
+void *THISCALL short_layer_ctor(void *l, void *world_list)
+{
+    ev('C', l ? 1 : 0, world_list == *reinterpret_cast<void **>(world() + 0x2a8));
+    memset(l, 0, 0x1d0);
+    return l;
+}
+DWORD THISCALL short_layer_load(void *l, void *f)
+{
+    ev('L', l ? 1 : 0, rel(ptrv(f)));
+    return 1;
+}
+alignas(256) BYTE g_fake_file[512];
+DWORD holder_short_case(DWORD &mask)
+{
+    mask = 0xff;   // al
+    const DWORD n = 1 + random() % 4;
+    g_script = {};
+    g_script.values[1] = n;
+    g_script.short_mask = 1;
+    for (DWORD i = 0; i < n; i++) {
+        g_script.values[2 + i] = random() % 3 ? random() % 2 : random();
+        if (random() % 2)
+            g_script.short_mask |= 1u << (2 + i);
+    }
+    // (the count is never short: the exe reads it into an uninitialised local of its frame, another kind of case)
+    void *f = g_fake_file + (random() % 2 ? 0 : 1 + random() % 255);
+    know(g_fake_file, sizeof g_fake_file);
+    LayerHolder *h = static_cast<LayerHolder *>(at<void *(__cdecl *)()>(0x4efa20)());
+    CodePatch p[4];
+    patch_jump(p[0], 0x4a2270, (void *)&short_read_dword);
+    patch_jump(p[1], 0x4a22a0, (void *)&short_read_byte);
+    patch_jump(p[2], 0x4e9e00, (void *)&short_layer_ctor);
+    patch_jump(p[3], 0x4ebeb0, (void *)&short_layer_load);
+    const DWORD r = at<DWORD(THISCALL *)(void *, void *)>(0x4f0160)(h, f);
+    for (int i = 3; i >= 0; i--)
+        unpatch(p[i]);
+    st(h->layers.count);
+    for (DWORD i = 0; i < h->layers.count; i++) {
+        st(h->layers.data[i] ? 1 : 0);
+        if (h->layers.data[i])
+            pool_free(h->layers.data[i], 0x1d0);
+    }
+    h->layers.count = 0;
+    at<void *(THISCALL *)(void *, DWORD)>(0x4efb20)(h, 0);
+    pool_free(h, 0x2c);
+    return r;
+}
+
 DWORD holder_small_case(DWORD &mask)
 {
     restore_bytes(g_generator);
@@ -1412,6 +1498,9 @@ ZAX_CHECKS(layer)
         two_sides(small, "small", seed, [](DWORD &mask) { return small_case(mask); });
     for (unsigned seed = 1; seed <= (unsigned)scaled(200); seed++)
         two_sides(small, "holder small", seed, [](DWORD &mask) { return holder_small_case(mask); });
+    if (running_layer())
+        for (unsigned seed = 1; seed <= (unsigned)scaled(200); seed++)
+            two_sides(small, "holder short read", seed, [](DWORD &mask) { return holder_short_case(mask); });
     restore_bytes(g_generator);
     small.report();
     g_trace = false;   // true: every case logged before it runs (the last line names a case that ends the game)

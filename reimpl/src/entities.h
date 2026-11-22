@@ -74,7 +74,7 @@ struct Entity : LayerPart {
     static void THISCALL Slot29(Entity *self, DWORD arg);                         // 0x488560
     static void THISCALL ClearBounds(Entity *self);                               // 0x488cf0
     static void __fastcall WritePosition(void *packet, Entity *self, BYTE height);   // 0x4890c0
-    static void __fastcall ReadPosition(void *packet, Entity *self, BYTE height);    // 0x489230
+    static void __fastcall ReadPosition(void *packet, Entity *self, DWORD height);    // 0x489230
     static DWORD THISCALL WriteBlock(Entity *self, void *packet, BYTE header);    // 0x4893b0 (slot 25)
     static void THISCALL ReadBlock(Entity *self, void *packet);                   // 0x4896e0 (slot 27)
     static void THISCALL Relist(Entity *self);                                    // 0x489fb0 (slot 78)

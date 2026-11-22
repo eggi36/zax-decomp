@@ -235,7 +235,7 @@ DWORD THISCALL App_LoadLayerStream(BYTE *self, DWORD a, BYTE *stream, DWORD b, D
     BYTE ident[4];
     fn<DWORD(THISCALL *)(void *)>(0x5664b0)(ident);
     BYTE *data = nullptr;
-    DWORD packed, size;
+    DWORD packed, size = (DWORD)(uintptr_t)stream;   // the size is read into the stream argument's slot (0x59e430)
     fn<DWORD(THISCALL *)(void *, void *, DWORD)>(0x4a1b00)(stream, &packed, 4);
     fn<DWORD(THISCALL *)(void *, void *, DWORD)>(0x4a1b00)(stream, &size, 4);
     const BYTE *src = fn<const BYTE *(THISCALL *)(void *, DWORD)>(0x4a2150)(stream, packed);

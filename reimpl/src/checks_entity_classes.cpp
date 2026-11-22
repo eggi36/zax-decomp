@@ -616,7 +616,20 @@ DWORD next_read()
     default: return g_rnext;
     }
 }
-DWORD THISCALL rec_read_word(void *p, WORD *out) { *out = (WORD)next_read(); ev('v', tag(ptrv(p)), *out); return 1; }
+// Word reads whose bit is set in g_short_words (by the word's index since the case set it) are short: the
+// destination is left as it is (NetPacket_ReadWord 0x520510 at the packet's end)
+DWORD g_short_words;
+int g_nword;
+DWORD THISCALL rec_read_word(void *p, WORD *out)
+{
+    const DWORD v = next_read();
+    const bool short_read = g_nword < 32 && (g_short_words >> g_nword & 1);
+    g_nword++;
+    if (!short_read)
+        *out = (WORD)v;
+    ev(short_read ? 's' : 'v', tag(ptrv(p)), *out);
+    return 1;
+}
 DWORD THISCALL rec_read_bool(void *p, BYTE *out) { *out = (BYTE)(next_read() & 1); ev('n', tag(ptrv(p)), *out); return 1; }
 DWORD THISCALL rec_register_reader(void *p, void *reader, const char *name) { ev('G', tag(ptrv(p)), ptrv(reader), text_hash(name)); return 0x4e9; }
 void THISCALL rec_build_strips(BYTE *e) { ev('L', tag(ptrv(e)), fnv(2166136261u, e + 0xbc, 0x24)); }
@@ -1128,7 +1141,14 @@ DWORD slot_case(DWORD &mask)
         break;
     }
     case 48: r = at<F2>(0x493230)(e, ptrv(pk), random() % 3 ? 1 : 0), mask = 0xffffffff; break;
-    case 49: at<F1>(0x4932e0)(e, ptrv(pk)); break;
+    case 49:
+        // the fourth word short (review 5 L3-F2): it is read into the packet argument's slot (0x493315); the first
+        // three and the colour go to locals of the exe's frame
+        g_nword = 0;
+        g_short_words = random() % 2 ? 8u : 0u;
+        at<F1>(0x4932e0)(e, ptrv(pk));
+        g_short_words = 0;
+        break;
     case 50: {
         if (random() % 4 == 0)
             pt[2] = pt[0], pt[3] = pt[1];

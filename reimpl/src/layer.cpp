@@ -1423,9 +1423,11 @@ DWORD THISCALL LayerHolder::ReadBinary(LayerHolder *self, void *f)
     read_dword(f, current_layer_index());
     DWORD n;
     read_dword(f, &n);
+    // the presence byte is read into the file argument's slot (0x4f01ad) and kept from one layer to the next: a
+    // short read keeps the pointer's low byte, then the previous layer's byte
+    BYTE present = (BYTE)(uintptr_t)f;
     while (n--) {
         Layer *layer = nullptr;
-        BYTE present = 0;
         read_byte(f, &present);
         if (present) {
             void *p = pool_alloc(0x1d0);

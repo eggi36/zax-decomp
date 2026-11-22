@@ -115,12 +115,17 @@ DWORD THISCALL s_position(void *part, DWORD *pos)
     pos[1] = 0x222;
     return 0x4fb0a0;
 }
+// Reads whose bit is set in g_short_reads (by their index in the case) give nothing: the destination keeps what it
+// held (review 5 L3-S5: slot 76 reads the unpacked size into its stream argument's slot)
+DWORD g_short_reads;
 DWORD THISCALL s_read(void *f, BYTE *p, DWORD n)
 {
     ev(0xa1b00, ptrv(f), n);
+    const bool short_read = g_reads < 32 && (g_short_reads >> g_reads & 1);
     const DWORD v = g_reads++ == 0 ? g_magic : 0x20 + g_reads;
-    for (DWORD i = 0; i < n; i++)
-        p[i] = (BYTE)(v >> (8 * (i & 3)));
+    if (!short_read)
+        for (DWORD i = 0; i < n; i++)
+            p[i] = (BYTE)(v >> (8 * (i & 3)));
     return ptrv(f);
 }
 // The pool arrays' reserve functions of slot 112: a block of the arena of that capacity (the string array's
@@ -579,7 +584,11 @@ void call_slot(int which, unsigned k)
         st(D(self, 0x58c) == 0xffffffff ? 0 : r);
         break;
     }
-    case 8: st(at<DWORD(THISCALL *)(void *, DWORD, void *, DWORD, DWORD)>(0x59e3e0)(self, 1, stream, 2, 3) & 0xff); break;
+    case 8:   // every second packed case with the unpacked size short (the third read)
+        g_short_reads = (k >> 1) & 1 ? 4u : 0u;
+        st(at<DWORD(THISCALL *)(void *, DWORD, void *, DWORD, DWORD)>(0x59e3e0)(self, 1, stream, 2, 3) & 0xff);
+        g_short_reads = 0;
+        break;
     case 9: st(at<DWORD(THISCALL *)(void *, DWORD)>(0x5a0c80)(self, 0x9999) & 0xff); break;
     case 10:   // the game type object is used without a null test: a game type is set
         if (D(self, 0x58c) == 0xffffffff)

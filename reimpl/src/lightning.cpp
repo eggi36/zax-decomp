@@ -312,7 +312,8 @@ void THISCALL Lightning_ReadBlock(BYTE *self, void *p)
     DWORD w = 0;
     read_word(p, &w);
     fl<float>(self, 0x54) = fstp(fild((int)(w & 0xffff)) - cst(glob_addr(0x5f99c4)));
-    short a = 0, b = 0;
+    // the second word is read into the packet argument's slot (0x4ff9e8): a short read keeps the pointer's low word
+    short a = (short)ptr_value(p), b = 0;
     read_word(p, &a);
     read_word(p, &b);
     fl<float>(self, 0x58) = fstp(fild(a));
