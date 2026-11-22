@@ -55,7 +55,7 @@ Replacements written in assembly (labels of the sources' asm blocks, `naked` fun
 and are not scanned; the library replacements of zlib and Ogg Vorbis (C variables naming the original functions) are
 compiled from the original sources and keep their types.
 
-    .venv/bin/python -I tools/void_return_scan.py [--exe "$(python3 -I tools/game_paths.py exe)"] [--jobs 8] [--verbose]
+    .venv/bin/python -I tools/void_return_scan.py [--exe "$(python3 -I tools/game_paths.py exe)"] [--jobs N (default ZAX_JOBS, else 4)] [--verbose]
         [--assume-void 0x49b1d0]     (shows a known case: batch 6-12's TurnDischarge as it was)
         [--no-sources]               (parts 1-4 and 6 only, without the clang runs over the sources)
 
@@ -84,6 +84,9 @@ from capstone import x86
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 from exe_classes import Exe  # noqa: E402
+from zax_jobs import zax_jobs  # noqa: E402  ZAX_JOBS, else 4 (batch RV-11)
+
+
 
 CXXFLAGS = ('-target i386-pc-windows-msvc -march=pentiumpro -mno-sse -mlong-double-80 -std=c++20 -ffreestanding '
             '-fno-builtin -fno-exceptions -fno-rtti -fsyntax-only').split()
@@ -114,7 +117,10 @@ def _walk(node):
 def _int_value(n) -> int | None:
     for m in _walk(n):
         if m.get('kind') == 'ConstantExpr' and 'value' in m:
-            return int(m['value'])
+            v = m['value']
+            if v.startswith('{'):   # a key of class type, {address, ...} (zax-redone's typed keys): its first member
+                v = v[1:].split(',')[0].strip(' }')
+            return int(v) if re.fullmatch(r'-?\d+', v) else None
         if m.get('kind') == 'IntegerLiteral':
             return int(m['value'])
     return None
@@ -278,6 +284,11 @@ class Code:
             for i in self.md.disasm(exe.data[o:o + n], a):
                 self.insn[i.address] = i
                 self.func_of[i.address] = a
+        # each function's instructions in func_of's order, built once (review 5 P55-11: three helpers walked every
+        # instruction of the exe per function)
+        self.by_fn = defaultdict(list)
+        for a, f in self.func_of.items():
+            self.by_fn[f].append(a)
 
     def at(self, va):
         i = self.insn.get(va)
@@ -325,7 +336,9 @@ def eax_use_after(code: Code, call_insn, needs: set[str], limit=300, start=None,
     """First read of a part of eax in `needs` after the call (DFS), or a ret reached with eax live.
 
     The parts are 'al', 'ah' and 'hi' (the upper half). `start`/`live0` start elsewhere with other live parts
-    (the own-code test). Returns a list of (kind, address, text): kind 'read', 'ret' or 'jmp?'."""
+    (the own-code test). Returns a list of (kind, address, text): kind 'read', 'ret' or 'jmp?', and 'limit' when the
+    search stopped at `limit` steps with paths left (review 5 P55-3: they counted as "no read"; each part that takes
+    'jmp?' as a possible read takes 'limit' too, and the summary counts them)."""
     found = []
     seen = set()
     stack = [(start if start is not None else call_insn.address + call_insn.size,
@@ -389,7 +402,13 @@ def eax_use_after(code: Code, call_insn, needs: set[str], limit=300, start=None,
                 if op.type == x86.X86_OP_IMM and (within is None or code.func_of.get(op.imm) == within):
                     stack.append((op.imm, live))
             va = i.address + i.size
+    if steps >= limit:
+        LIMIT_HITS[0] += 1
+        found.append(('limit', va, f'stopped after {limit} steps'))
     return found
+
+
+LIMIT_HITS = [0]   # searches of eax_use_after that ran out of steps
 
 
 def own_return_writes(code: Code, fn: int, needs: set[str]):
@@ -398,7 +417,7 @@ def own_return_writes(code: Code, fn: int, needs: set[str]):
     MSVC 6 with /O2 drops dead stores, so a write of eax (other than a call's result) that no instruction reads
     before the function returns is the function's return value. Returns [(write address, text, ret address)]."""
     out = []
-    addrs = sorted(a for a, f in code.func_of.items() if f == fn)
+    addrs = sorted(code.by_fn.get(fn, ()))
     need_parts = set()
     for p in needs:
         need_parts |= {'eax': {'hi'}, 'ax': {'ah'}, 'ah': {'ah'}, 'al': {'al'}}[p]
@@ -418,38 +437,13 @@ def own_return_writes(code: Code, fn: int, needs: set[str]):
         if not live & need_parts:
             continue
         res = eax_use_after(code, None, needs, start=a + i.size, live0=live, stop_at_read_any=True, within=fn)
-        if any(x[0] == 'read' for x in res):
-            continue   # read on some path (a loop's counter or pointer): not dead at the ret
+        if any(x[0] in ('read', 'limit') for x in res):
+            continue   # read on some path (a loop's counter or pointer), or not followed to the end: not dead at the ret
         for x in res:
             # the whole written part must arrive (a later `fnstsw ax` over a dead `lea eax` makes no return value)
             if x[0] == 'ret' and x[3] == live:
                 out.append((a, f'{i.mnemonic} {i.op_str}', x[1]))
                 break
-    return out
-
-
-def last_eax_writes(code: Code, fn: int):
-    """Per ret of the function: the instructions before it that wrote eax last on the straight line back."""
-    out = []
-    addrs = sorted(a for a, f in code.func_of.items() if f == fn)
-    for k, a in enumerate(addrs):
-        i = code.insn[a]
-        if i.mnemonic not in ('ret', 'retn'):
-            continue
-        w = None
-        for b in reversed(addrs[:k]):
-            j = code.insn[b]
-            _, writes = _reads_writes(j)
-            if j.mnemonic == 'call':
-                w = f'{b:#x} {j.mnemonic} {j.op_str} (its result)'
-                break
-            if writes:
-                w = f'{b:#x} {j.mnemonic} {j.op_str}'
-                break
-            if j.mnemonic in ('ret', 'retn', 'jmp'):
-                w = '(reached by a jump; see the branch)'
-                break
-        out.append((a, w))
     return out
 
 
@@ -755,11 +749,8 @@ class Receivers:
     def __init__(self, code: Code, vt_entries: dict, direct: dict, jumps: dict, other_refs: set):
         self.code, self.vt_entries, self.direct, self.jumps, self.other_refs = code, vt_entries, direct, jumps, other_refs
         self.preds = defaultdict(list)
-        by_fn = defaultdict(list)
-        for a, f in code.func_of.items():
-            by_fn[f].append(a)
-        for f, addrs in by_fn.items():
-            addrs.sort()
+        for f, addrs in code.by_fn.items():
+            addrs = sorted(addrs)
             for k, a in enumerate(addrs):
                 i = code.insn[a]
                 m = i.mnemonic
@@ -774,6 +765,7 @@ class Receivers:
             for e in ents:
                 self.in_vtables[e].add(va)
         self.memo = {}
+        self.active, self.hits = set(), set()   # this_classes: the functions in progress, and those a cycle reached
         self.fp = {}
         self.static_memo = {}
         code.starts_set = set(code.starts)
@@ -873,9 +865,13 @@ class Receivers:
         """The vtables `this` of fn can have, or None when not every way in is known."""
         if fn in self.memo:
             return self.memo[fn]
+        if fn in self.active:
+            self.hits.add(fn)   # a cycle adds nothing here; the function that started it completes the set
+            return set()
         if depth > 8:
             return None
-        self.memo[fn] = set()   # a cycle adds nothing
+        self.active.add(fn)
+        outer, self.hits = self.hits, set()
         res = set(self.in_vtables.get(fn, ()))
         if fn in self.other_refs:
             res = None
@@ -900,7 +896,11 @@ class Receivers:
                 res = None
                 break
             res |= r2
-        self.memo[fn] = res
+        self.active.discard(fn)
+        self.hits.discard(fn)
+        if not self.hits:   # a result reached through an unfinished caller is not stored (review 5 P55-2)
+            self.memo[fn] = res
+        self.hits |= outer
         return res
 
     def own_vptr_stores(self, fn, depth=0, seen=None):
@@ -911,9 +911,7 @@ class Receivers:
             return set()
         seen.add(fn)
         out = set()
-        for a, f in self.code.func_of.items():
-            if f != fn:
-                continue
+        for a in self.code.by_fn.get(fn, ()):
             i = self.code.insn[a]
             ops = i.operands
             if i.mnemonic == 'mov' and len(ops) == 2 and ops[0].type == x86.X86_OP_MEM and ops[0].size == 4 \
@@ -1011,7 +1009,7 @@ def origin_kind(o) -> str:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--exe', default=None, help='default: the build 1308 exe of tools/game_paths.py')
-    ap.add_argument('--jobs', type=int, default=8)
+    ap.add_argument('--jobs', type=int, default=None, help='default: ZAX_JOBS, else 4')
     ap.add_argument('--verbose', action='store_true', help='print every call site with a read')
     ap.add_argument('--assume-void', default='', help='comma-separated addresses to treat as declared void (to show '
                     'that the scan finds a known case, e.g. 0x49b1d0, the TurnDischarge of batch 6-12)')
@@ -1019,6 +1017,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     args.exe = args.exe or game_paths.exe_arg()
 
+    args.jobs = args.jobs or zax_jobs()
     hooks = hook_table(args.jobs)
     by_addr = {}
     for h in hooks:
@@ -1088,14 +1087,14 @@ def main(argv=None):
     def call_passthrough(fn):
         """Calls whose result reaches a ret of fn unread (`return g();` or a void tail call)."""
         out = []
-        for a, f in code.func_of.items():
-            if f == fn and code.insn[a].mnemonic == 'call':
+        for a in code.by_fn.get(fn, ()):
+            if code.insn[a].mnemonic == 'call':
                 c = code.insn[a]
                 if c.operands and c.operands[0].type == x86.X86_OP_IMM and c.operands[0].imm in NORETURN:
                     continue
                 res = eax_use_after(code, None, {'eax'}, start=a + c.size, live0={'al', 'ah', 'hi'},
                                     stop_at_read_any=True, within=fn)
-                if any(x[0] == 'ret' for x in res) and not any(x[0] == 'read' for x in res):
+                if any(x[0] in ('ret', 'limit') for x in res) and not any(x[0] == 'read' for x in res):
                     out.append(a)
         return out
 
@@ -1108,7 +1107,7 @@ def main(argv=None):
         h['direct_reads'], h['direct_rets'] = [], []
         for c in ([] if a in NORETURN else direct.get(a, [])):
             for x in eax_use_after(code, c, needs):
-                if x[0] == 'read':
+                if x[0] in ('read', 'limit'):
                     h['direct_reads'].append((c.address, x[1], x[2]))
                 elif x[0] == 'ret':
                     h['direct_rets'].append((c.address, x[1], x[3]))
@@ -1124,7 +1123,7 @@ def main(argv=None):
             done.add((fn2, live))
             for c in direct.get(fn2, []):
                 for x in eax_use_after(code, c, needs, live0=live):
-                    if x[0] == 'read':
+                    if x[0] in ('read', 'limit'):
                         h['through_ret'].append((fn2, c.address, x[1], x[2]))
                     elif x[0] == 'ret':
                         frontier.append((code.func_of.get(c.address), depth + 1, x[3]))
@@ -1140,7 +1139,7 @@ def main(argv=None):
         for disp in h['slots']:
             for c in indirect.get(disp, []):
                 for x in eax_use_after(code, c, needs):
-                    if x[0] == 'read':
+                    if x[0] in ('read', 'limit'):
                         h['slot_reads'].append((disp, c.address, x[1], x[2]))
         h['n_direct'] = len(direct.get(a, []))
         rows.append(h)
@@ -1321,6 +1320,7 @@ def main(argv=None):
               f'{", ".join(hex(t) for t in sorted(tg)[:8])}{" …" if len(tg) > 8 else ""}')
 
     if args.no_sources:
+        print_limit_hits()
         return 0
     calls, vcalls = typed_calls(args.jobs)
     known = [c for c in calls if c[2] in by_addr]
@@ -1375,9 +1375,9 @@ def main(argv=None):
         out = []
 
         def part(c):
-            if any(x[0] in ('read', 'jmp?') for x in eax_use_after(code, c, NEEDS['al'])):
+            if any(x[0] in ('read', 'jmp?', 'limit') for x in eax_use_after(code, c, NEEDS['al'])):
                 return 'beyond al'
-            if any(x[0] in ('read', 'jmp?') for x in eax_use_after(code, c, NEEDS['none'])):
+            if any(x[0] in ('read', 'jmp?', 'limit') for x in eax_use_after(code, c, NEEDS['none'])):
                 return 'al only'
             return None
         for c in direct.get(a, []) + jumps.get(a, []):
@@ -1422,7 +1422,7 @@ def main(argv=None):
         if want == 'st0':
             reads = sites   # an x87 result: the original's use of st(0) is not followed; its overrides are compared
         else:               # (a jump through a table counts as a possible read)
-            reads = [c for c in sites if any(x[0] in ('read', 'ret', 'jmp?') for x in eax_use_after(code, c, NEEDS['none']))]
+            reads = [c for c in sites if any(x[0] in ('read', 'ret', 'jmp?', 'limit') for x in eax_use_after(code, c, NEEDS['none']))]
         if not reads:
             vstats['the original ignores the value'] += 1
             vflags.append((fname, line, slot, rt, use, encl_name, a, 'the original\'s call at that offset reads no eax'))
@@ -1487,7 +1487,14 @@ def main(argv=None):
         for h in slot_only:
             print(f'  {h["address"]:#x} {h["replacement"]} ({h["provides"]}) slots '
                   f'{", ".join(hex(s) for s in h["slots"])}: {len(h["slot_reads"])} sites')
+    print_limit_hits()
     return 0
+
+
+def print_limit_hits():
+    """Only when a search ran out of steps (review 5 P55-3): those places counted as possible reads"""
+    if LIMIT_HITS[0]:
+        print(f'\nsearches stopped at the step limit (counted as possible reads): {LIMIT_HITS[0]}')
 
 
 if __name__ == '__main__':

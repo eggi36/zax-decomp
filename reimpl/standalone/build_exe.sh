@@ -30,7 +30,9 @@ fi
 # The production modules only: the hook tables of those modules, no checks
 PROD=$(ls src/*.cpp | grep -vE '/(check|[a-z0-9_]*_check)[^/]*\.cpp$' | grep -vE '^src/(main|coverage)\.cpp$')
 grep -ho '^ZAX_HOOKS([A-Za-z0-9_]*)' $PROD | sed 's/^ZAX_HOOKS/ZAX_HOOK_MODULE/' > "$TMP/hook_tables.inc"
-JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)}
+JOBS=${JOBS:-${ZAX_JOBS:-4}}   # the jobs limit of reimpl/build.sh (batch RV-11 of zax-redone)
+case "$JOBS" in ''|*[!0-9]*) JOBS_BAD=1 ;; *[!0]*) JOBS_BAD= ;; *) JOBS_BAD=1 ;; esac   # digits, not all zeros: xargs -P 0 is unbounded
+[ -z "$JOBS_BAD" ] || { echo "ZAX_JOBS (or JOBS) must be a positive number, not '$JOBS'" >&2; exit 1; }
 export CLANG CXXFLAGS LIBCFLAGS TMP
 printf '%s\n' $PROD | xargs -P "$JOBS" -I{} sh -c 'f={}; "$CLANG" $CXXFLAGS -DZAX_STANDALONE -I"$TMP" -c "$f" -o "$TMP/$(basename "${f%.cpp}").o"'
 # the libraries' C runtime calls through the function table (src/libc/zax_libc.h, addr_layer_c.h; batch 6-4)

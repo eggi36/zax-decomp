@@ -16,7 +16,7 @@ Reads the functions from docs/exe_symbols.csv (the rows of the phase 5a map "sta
   registry (ClassRegistry_Add(ClassRegistry_Get(), class, 0), the registration stub with the getter inlined);
 - reimpl/src/checks_classreg_<a-d>.cpp and checks_classreg_getters.cpp: their checks (the toolkit's harness,
   checks_ui_common.h);
-- with --check nothing is written; the classification is printed.
+- with --check nothing is written; the classification is printed. Without the check files (zax-redone) only --check runs.
 
 A getter whose code does more (a virtual slot that only begins with a getter, a static initializer that also
 stores a field descriptor, ...) is printed as "manual" and written by hand in reimpl/src/classreg_slots.cpp.
@@ -346,6 +346,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true')
     args = ap.parse_args()
+    if not args.check and not any((ROOT / 'reimpl/src').glob('checks_*.cpp')):
+        # zax-redone: the modules are the port's rewritten forms and the checks are zax-decomp's (STEP2_PLAN E-1, decision
+        # D2); writing here would bring back the decomp forms and the check files (review 5 P49-3)
+        raise SystemExit('gen_classreg.py writes only where the DLL checks are (zax-decomp); here only --check')
     exe = Exe(Path(game_paths.exe_arg()))
     stubs, getters = rows()
 
@@ -525,6 +529,7 @@ def write_getters(exe: Exe, getters, kinds, var_blocks):
     (SRC / 'checks_classreg_getters.cpp').write_text(''.join(chk))
 
     # the names for the docs
+    (ROOT / 'out').mkdir(exist_ok=True)   # a fresh checkout has none (seen in batch RV-11)
     with open(ROOT / 'out/classreg_names.csv', 'w', newline='') as f:
         w = csv.writer(f)
         for a, kind, blocks, oldname, size in done:

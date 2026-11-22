@@ -21,6 +21,12 @@
 set -e
 export LC_ALL=C
 cd "$(dirname "$0")"
+# At most ZAX_JOBS compiles at a time for --exe, default 4 (JOBS, the older name, wins when set; the DLL compiles one by one):
+# several batches share the machine (zax-redone's batch RV-11); tools/void_return_scan.py reads ZAX_JOBS too (tools/zax_jobs.py).
+JOBS=${JOBS:-${ZAX_JOBS:-4}}
+case "$JOBS" in ''|*[!0-9]*) JOBS_BAD=1 ;; *[!0]*) JOBS_BAD= ;; *) JOBS_BAD=1 ;; esac   # digits, not all zeros: xargs -P 0 is unbounded
+[ -z "$JOBS_BAD" ] || { echo "ZAX_JOBS (or JOBS) must be a positive number, not '$JOBS'" >&2; exit 1; }
+export JOBS ZAX_JOBS=$JOBS
 GAME_DATA=${ZAX_GAME_DATA:-}
 if [ -z "$GAME_DATA" ]; then
   GAME_DATA=../gamedata

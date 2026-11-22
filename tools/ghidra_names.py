@@ -1,7 +1,7 @@
 """Build the name list for the Ghidra project from the tables in docs/.
 
 Sources (in order of precedence):
-1. ``docs/exe_symbols.csv`` - names confirmed by hand,
+1. ``docs/exe_symbols.csv`` - names confirmed by hand (its vtable rows after classes.csv's vtables),
 2. ``docs/classes.csv`` - per class vtable, class variable, factory, constructor, field registration,
 3. the vtables themselves: every function in a vtable belongs to the lowest common parent class of
    all classes whose vtable contains it; named after its slot (``vf<n>``).
@@ -57,9 +57,17 @@ def main(argv):
         if addr and addr not in names:
             names[addr] = (ns, name, kind, src)
 
+    # Only rows of kind `function` become functions (review 5 P49-2): `data`, `code` (a label inside a function, e.g.
+    # 0x488f18 in Entity_Draw, no function start) and `vtable` are labels. A `vtable` row yields to classes.csv's
+    # vftable of the same address (its class namespace and structure), so it is put after them.
+    vtables = []
     for r in csv.DictReader(open(ROOT / 'docs' / 'exe_symbols.csv')):
-        put(int(r['address'], 16), '', r['name'], 'data' if r['kind'] == 'data' else 'function',
-            'exe_symbols')
+        row = (int(r['address'], 16), '', r['name'], r['kind'] if r['kind'] in ('data', 'code', 'vtable') else 'function',
+               'exe_symbols')
+        if r['kind'] == 'vtable':
+            vtables.append(row)
+        else:
+            put(*row)
 
     for n, r in classes.items():
         h = lambda k: int(r[k], 16) if r[k] else None
@@ -70,6 +78,8 @@ def main(argv):
             put(h('create_array'), n, 'CreateArray', 'function', 'classes')
         put(h('constructor'), n, n, 'function', 'classes')
         put(h('register_fields'), n, 'RegisterFields', 'function', 'classes')
+    for row in vtables:
+        put(*row)
 
     # Functions from vtables: slot and all classes that contain them
     seen: dict[int, dict] = {}

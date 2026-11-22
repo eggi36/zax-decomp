@@ -38,6 +38,7 @@ the output folder is --out, else runs/static-audit/ of the workspace (the folder
 from __future__ import annotations
 
 import argparse
+import ast
 import bisect
 import collections
 import csv
@@ -57,6 +58,7 @@ import pefile
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'reimpl/src'
+GAME_LIBS = ('zlib-1.1.3', 'libogg-1.0beta4', 'libvorbis-1.0beta4')   # third_party's libraries of the exe
 sys.path.insert(0, str(ROOT / 'tools'))
 import crt_asm_gen  # noqa: E402
 
@@ -341,8 +343,13 @@ def exe_functions(exe, starts, sizes, layout):
                     f['floats'].setdefault(('builtin', mn), X87_BUILTIN[mn])
                 after_fnstsw = any(p[0] == 'fnstsw' for p in prev[-3:])
                 # SEH / unwind frame: push -1; push X; push _except_handler3 | mov eax, fs:[0]
-                if mn == 'push' and len(prev) >= 1 and prev[-1] == ('push', '0xffffffff') and ops and ops[0].type == X.X86_OP_IMM:
-                    f['seh'].add(u32(ops[0].imm))
+                # (review 5 P53-3: capstone prints MSVC's `6A FF` as `push -1`, which the rule never matched; the whole frame is
+                # asked for now, as `push -1; push X` alone is also a call's two arguments)
+                if (len(prev) >= 2 and prev[-2] in (('push', '0xffffffff'), ('push', '-1')) and prev[-1][0] == 'push'
+                        and re.fullmatch(r'0x[0-9a-f]+', prev[-1][1])
+                        and (mn == 'push' and ops and ops[0].type == X.X86_OP_IMM and u32(ops[0].imm) == EXCEPT_HANDLER3
+                             or mn == 'mov' and i.op_str == 'eax, dword ptr fs:[0]')):
+                    f['seh'].add(int(prev[-1][1], 16))
                 if mn == 'push' and ops and ops[0].type == X.X86_OP_IMM and u32(ops[0].imm) == EXCEPT_HANDLER3:
                     f['seh'].add(EXCEPT_HANDLER3)
                 is_fpu = mn.startswith('f')
@@ -479,10 +486,10 @@ def exe_functions(exe, starts, sizes, layout):
 # ---- the C++ ------------------------------------------------------------------------------------------------------
 
 TOKEN = re.compile(r'''
-    (?P<ws>\s+)
+    (?P<pp>^[ \t]*\#(?:[^\n\\]|\\.|\\\n)*)
+  | (?P<ws>[ \t\r\f\v]*\n|[ \t\r\f\v]+)
   | (?P<lc>//[^\n]*)
   | (?P<bc>/\*.*?\*/)
-  | (?P<pp>^[ \t]*\#(?:[^\n\\]|\\.|\\\n)*)
   | (?P<raw>(?:u8|u|U|L)?R"(?P<delim>[^(\s]*)\((?:.|\n)*?\)(?P=delim)")
   | (?P<str>(?:u8|u|U|L)?"(?:[^"\\\n]|\\.)*")
   | (?P<chr>(?:u8|u|U|L)?'(?:[^'\\\n]|\\.)+')
@@ -527,7 +534,9 @@ def parse_number(t):
     m = re.match(r'^(\d+)[uUlL]*$', s)
     if m:
         d = m.group(1)
-        return ('int', int(d, 8) if len(d) > 1 and d.startswith('0') else int(d))
+        if len(d) > 1 and d.startswith('0'):
+            return ('int', int(d, 8)) if re.fullmatch(r'[0-7]+', d) else None   # `09`: no literal (review 5 P53-1)
+        return ('int', int(d))
     try:
         if low.startswith('0x'):
             x = float.fromhex(re.sub(r'[fFlL]+$', '', s))
@@ -626,16 +635,43 @@ def param_names(toks):
     return out
 
 
+def comment_open_after(line, in_comment):
+    """whether a /* */ comment is open at the end of the line (strings and // comments respected)"""
+    i, n = 0, len(line)
+    while i < n:
+        if in_comment:
+            j = line.find('*/', i)
+            if j < 0:
+                return True
+            in_comment, i = False, j + 2
+            continue
+        c = line[i]
+        if c in '"\'':
+            j = i + 1
+            while j < n and line[j] != c:
+                j += 2 if line[j] == '\\' else 1
+            i = j + 1
+        elif line.startswith('//', i):
+            return False
+        elif line.startswith('/*', i):
+            in_comment, i = True, i + 2
+        else:
+            i += 1
+    return in_comment
+
+
 def strip_inactive(text, defined):
     """blank the lines of `#if 0` and of `#ifdef X` / `#if defined(X)` for a name X that nothing defines (the
     libraries' DEBUG and tracing code); every other conditional keeps both branches."""
     out = []
     stack = []   # per #if: 'skip' (this branch inactive), 'else' (the #else is inactive) or 'both'
     lines = text.split('\n')
+    in_comment = False   # a line that starts inside a /* */ comment holds no directive (review 5 P53-1)
     for line in lines:
-        m = re.match(r'\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)', line)
+        m = None if in_comment else re.match(r'\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)', line)
+        in_comment = comment_open_after(line, in_comment)
         if m:
-            kw, rest = m.group(1), m.group(2).strip()
+            kw, rest = m.group(1), re.sub(r'/\*.*?(?:\*/|$)|//.*$', ' ', m.group(2)).strip()
             if kw in ('if', 'ifdef', 'ifndef'):
                 mm = re.fullmatch(r'(?:defined\s*\(?\s*)?(\w+)\s*\)?', rest) if kw != 'ifndef' else None
                 if kw == 'if' and rest == '0':
@@ -712,10 +748,14 @@ class Source:
         self.aliases = {}    # file -> alias -> type (using A = B;)
         self.classes = {}    # class name -> [(tokens, body start, body end)]
         self.macros = collections.defaultdict(dict)   # file -> name -> (params, body text)
+        self.macro_bodied = collections.defaultdict(set)   # file -> function-like macros with at least one non-empty definition
         paths = sorted(p for p in SRC.iterdir() if p.suffix in ('.cpp', '.h', '.inc') and p.is_file())
         paths += sorted(p for p in (SRC / 'libc').rglob('*.h'))
         paths += sorted(p for p in (SRC / 'libs').glob('*.[ch]'))
-        paths += sorted(p for p in (SRC.parent / 'third_party').rglob('*.[ch]'))
+        # the libraries the exe holds only (review 5 P53-1/2): zax-redone's third_party also has SDL3, FreeType, zlib 1.4,
+        # libogg 1.3.6 and libvorbis 1.3.7, whose comments broke the preprocessor strip and whose #defines (DEBUG) made the
+        # game libraries' debug code count as active
+        paths += sorted(p for d in GAME_LIBS for p in (SRC.parent / 'third_party' / d).rglob('*.[ch]'))
         raw = {p: p.read_text(errors='replace') for p in paths}
         # the names any file defines or the build passes (-D): an #ifdef of any other name is inactive
         defined = {'ZAX_STANDALONE', '_WIN32', '_MSC_VER', '__cplusplus', '__clang__', 'WIN32'}
@@ -740,6 +780,7 @@ class Source:
                 self._macro_defs(rel)
                 self._hooks(rel)
         self._closure = {}
+        self._empty = {}
 
     def _defines(self, rel, pp):
         for line, l in pp:
@@ -752,6 +793,8 @@ class Source:
                 ps = [x.strip() for x in params.split(',') if x.strip()]
                 ps = ['__VA_ARGS__' if x == '...' else x for x in ps]
                 self.macros[rel][name] = (ps, body)
+                if body.strip():
+                    self.macro_bodied[rel].add(name)   # one definition with a body is enough (an #if/#else pair keeps both)
                 self.defs[name].append(Def(name, name, rel, line, toks, (0, len(toks)), ps, macro=True))
             elif toks:
                 self.consts[rel].setdefault(name, ('expr', toks))
@@ -1021,6 +1064,19 @@ class Source:
                     return [Def(name, name, rel, t.line, synth, (0, len(synth)), [])]
         return []
 
+    def empty_macros(self, rel):
+        """the function-like macros whose every definition is empty that the file sees: its own, its headers' and, below a folder
+        (a library), those of its folder's files (included by a name the closure does not resolve)"""
+        if rel not in self._empty:
+            folder = rel.rsplit('/', 1)[0] if '/' in rel else ''
+            files = set(self.closure(rel)) | ({f for f in self.files if f.startswith(folder + '/') and '/' not in f[len(folder) + 1:]}
+                                             if folder else set())
+            bodied = set().union(*(self.macro_bodied.get(f, set()) for f in files))
+            # empty only if every definition the file sees is empty (review of RV-11: soft_math.h's ZAX_WIDE_REAL is empty in
+            # one #if branch only, and strip_inactive keeps both)
+            self._empty[rel] = {n for f in files for n, (_, body) in self.macros.get(f, {}).items() if not body.strip()} - bodied
+        return self._empty[rel]
+
     def closure(self, rel):
         """the file and every header it includes, transitively (an .inc counts as its including module)."""
         if rel in self._closure:
@@ -1249,7 +1305,6 @@ class Resolver:
         parts = []
         i = 0
         n = len(toks)
-        isfloat = False
         while i < n:
             t = toks[i]
             if t.k == 'num':
@@ -1259,7 +1314,6 @@ class Resolver:
                     parts.append(str(t.v[1]))
                 else:
                     parts.append(repr(t.v[1]))
-                    isfloat = True
             elif t.k == 'id':
                 if t.t in ('static_cast', 'reinterpret_cast') and i + 1 < n and toks[i + 1].t == '<':
                     e = match_close(toks, i + 1, '<', '>')
@@ -1296,8 +1350,6 @@ class Resolver:
                     if v is None or v[0] not in ('int', 'float'):
                         return None
                     parts.append(str(v[1]) if v[0] == 'int' else repr(v[1]))
-                    if v[0] == 'float':
-                        isfloat = True
             elif t.t in ('+', '-', '*', '/', '%', '<<', '>>', '|', '&', '^', '~', '(', ')'):
                 parts.append(t.t)
             else:
@@ -1309,14 +1361,51 @@ class Resolver:
         if not re.fullmatch(r'[\d\s+\-*/%<>|&^~().eE]+|[\d\s+\-*/%<>|&^~().eEinfa]+', expr):
             return None
         try:
-            if not isfloat:
-                expr = expr.replace('/', '//')
-            v = eval(expr, {'__builtins__': {}}, {})   # only digits and operators (checked above)
+            v = c_fold(expr)   # only digits and operators (checked above), with C's / and % (review 2026-11-14 #6)
         except Exception:
             return None
         if isinstance(v, float):
             return ('float', v)
         return ('int', v)
+
+
+def c_fold(expr):
+    """the value of a constant expression of numbers and operators as C computes it: an int / int truncates toward zero
+    and % takes the dividend's sign (Python floors), a float operand makes / a float division (review 2026-11-14 #6,
+    review 4 F9, review 5 P53-6). Integer widths are not modelled: no 32-bit wrap in intermediates."""
+    ops = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
+           ast.LShift: lambda a, b: a << b, ast.RShift: lambda a, b: a >> b, ast.BitOr: lambda a, b: a | b,
+           ast.BitAnd: lambda a, b: a & b, ast.BitXor: lambda a, b: a ^ b}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
+            return n.value
+        if isinstance(n, ast.Name) and n.id in ('inf', 'nan'):
+            return float(n.id)
+        if isinstance(n, ast.UnaryOp):
+            v = ev(n.operand)
+            if isinstance(n.op, ast.USub):
+                return -v
+            if isinstance(n.op, ast.UAdd):
+                return v
+            if isinstance(n.op, ast.Invert) and isinstance(v, int):
+                return ~v
+        if isinstance(n, ast.BinOp):
+            a, b = ev(n.left), ev(n.right)
+            if isinstance(n.op, ast.Div):
+                if isinstance(a, int) and isinstance(b, int):
+                    q = abs(a) // abs(b)
+                    return q if (a < 0) == (b < 0) else -q
+                return a / b
+            if isinstance(n.op, ast.Mod) and isinstance(a, int) and isinstance(b, int):
+                r = abs(a) % abs(b)
+                return -r if a < 0 else r
+            if type(n.op) in ops:
+                return ops[type(n.op)](a, b)
+        raise ValueError('not a constant expression')
+    return ev(ast.parse(expr, mode='eval'))
 
 
 class Collector:
@@ -1411,6 +1500,9 @@ class Collector:
                 continue
             name = t.t
             nxt = toks[i + 1].t if i + 1 < hi else ''
+            if nxt == '(' and name in res.src.empty_macros(rel):
+                i = match_close(toks, i + 1, '(', ')') + 1   # Assert(c, "..."), Tracev((...)): nothing in the build
+                continue   # (review 5 P53-4: their texts counted as strings of the C++)
             if name in ASM_WORDS:
                 e = match_close(toks, i + 1, '(', ')') if nxt in ('(', 'volatile', '__volatile__') else i
                 if nxt in ('volatile', '__volatile__'):
@@ -2200,7 +2292,7 @@ def compare(a, ef, cc, ctx):
         if uc in e_float_bits:
             add_exp('constants', 'cpp', f'{c:#x}', 'float_bits')
             continue
-        add_open('constants', 'cpp', f'{c:#x}' if c >= 0 else f'{c:#x}', f'via {c_ints[c]}' if c_ints[c] else '')
+        add_open('constants', 'cpp', f'{c:#x}', f'via {c_ints[c]}' if c_ints[c] else '')
     # float literals of the C++ the exe has no constant for
     e_vals_f = {(v, k[2] if k[0] == 'addr' else 0) for k, v in E['floats'].items()}
     for (v, w), via in sorted(C.floats.items(), key=lambda x: (str(x[0][0]), x[0][1])):
@@ -2390,7 +2482,7 @@ def write_outputs(out_dir, results):
     with open(out_dir / 'partitions.json', 'w') as f:
         json.dump(parts, f, indent=1)
     L = []
-    L.append('# Static audit of zax-decomp against Zax.exe\n')
+    L.append('# Static audit of %s against Zax.exe\n' % ('zax-redone' if (ROOT / 'portlauncher').is_dir() else 'zax-decomp'))
     L.append('Written by `tools/static_audit.py` (docs/DECOMPILATION.md 5). Every function of `docs/reimpl.csv`: '
              'the exe function\'s calls, imports, vtable slots, globals, strings and constants against the same sets '
              'of its C++ definition (helpers expanded). A difference is matched, explained by a rule, or open.\n')
