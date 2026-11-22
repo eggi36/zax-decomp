@@ -14,11 +14,18 @@ HEADLESS="$GHIDRA_INSTALL_DIR/support/analyzeHeadless"
 mkdir -p out/ghidra
 [ "$1" = "--new" ] && rm -rf out/ghidra/Zax.gpr out/ghidra/Zax.rep
 .venv/bin/python -I tools/ghidra_names.py "$EXE"
+# The arguments as a list (review 5 P49-1: the exe's folder has spaces, "-import $EXE" unquoted split it), and
+# analyzeHeadless's exit status kept: its output goes to out/ghidra/headless.log, the lines of interest to the terminal
 if [ -f out/ghidra/Zax.gpr ]; then
-  MODE="-process Zax.exe -noanalysis"
+  set -- -process Zax.exe -noanalysis
 else
-  MODE="-import $EXE"
+  set -- -import "$EXE"
 fi
-"$HEADLESS" "$ROOT/out/ghidra" Zax $MODE -scriptPath "$ROOT/tools/ghidra" \
-  -postScript ZaxNames.java "$ROOT" -postScript ZaxFunctions.java "$ROOT" 2>&1 \
-  | grep -E "ZaxNames|ZaxFunctions|ERROR|Exception|named|Class structures|exported|no function" || true
+STATUS=0
+"$HEADLESS" "$ROOT/out/ghidra" Zax "$@" -scriptPath "$ROOT/tools/ghidra" \
+  -postScript ZaxNames.java "$ROOT" -postScript ZaxFunctions.java "$ROOT" > out/ghidra/headless.log 2>&1 || STATUS=$?
+grep -E "ZaxNames|ZaxFunctions|ERROR|Exception|named|Class structures|exported|no function" out/ghidra/headless.log || true
+if [ "$STATUS" != 0 ]; then
+  echo "ghidra.sh: analyzeHeadless failed (exit $STATUS), see out/ghidra/headless.log" >&2
+  exit "$STATUS"
+fi

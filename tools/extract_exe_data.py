@@ -120,8 +120,9 @@ def main():
     # addresses of docs/reimpl.csv in .text) becomes that table entry at the start (the replacement once the hooks are
     # installed), so the code values the source spells with fn_addr/code (reimpl.h) and the data agree. Taken: a slot of
     # a vtable, a dword whose bytes are no text, an ambiguous one classified `pointer`; left as the exe address (and
-    # counted): an unclassified dword whose bytes are also text (it may be text; as an exe address it still reaches our
-    # code through the hook jump, only a comparison with a code value would differ).
+    # listed): an unclassified dword whose bytes are also text (it may be text). Since batch 6-10c the exe's range is
+    # PAGE_NOACCESS, so such a dword, if it is a code pointer after all, faults when called: the build stops on one
+    # until docs/exe_pointer_classes.csv says `pointer` or `value` for it (review 4 F8; zax-redone's batch RV-11).
     fn_index = {a: i for i, a in enumerate(sorted({int(r['address'], 16) for r in exe_layout.read_csv(ROOT / 'docs/reimpl.csv')
                                                    if exe_layout.TEXT[0] <= int(r['address'], 16) < exe_layout.TEXT[1]}))}
     vt_blocks = sorted((a, a + b['size']) for a, b in blocks.items() if b['kind'] == 'vtable')
@@ -229,6 +230,9 @@ def main():
     print('own blocks: %d (%d bytes), pointers touching them: %d, relocations: %d, code pointers to the function table: %d '
           '(%d text-like left)' % (len(own), sum(blocks[a]['size'] for a in own), len(listed), len(relocs), len(code_relocs),
                                    len(code_skipped)))
+    if code_skipped:
+        sys.exit('text-like dwords holding an address of the function table, not classified in docs/exe_pointer_classes.csv '
+                 '(`pointer` or `value`):\n  ' + '\n  '.join('0x%x -> 0x%x' % x for x in code_skipped))
 
 
 if __name__ == '__main__':

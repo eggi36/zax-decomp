@@ -4,8 +4,8 @@
     addr_rewrite.py FILE...            show what would change (a unified diff), nothing written
     addr_rewrite.py --write FILE...    rewrite the files in place
     addr_rewrite.py --audit [FILE...]  count the uses not yet converted per file (default: every production file of
-                                       reimpl/src); an unconverted use of an address whose block's home is `own` in
-                                       docs/exe_layout.csv is an error (exit status 1)
+                                       reimpl/src); listed per file; since every block's home is `own` (ALL_OWN)
+                                       the audit only counts and always exits 0 (review 5 P47-4)
     addr_rewrite.py --audit --movable  also list the blocks every use of which goes through the layer (candidates
                                        for home `own`; an argument of a helper with a key parameter counts as not
                                        through the layer, to be safe)
@@ -32,6 +32,7 @@ import bisect
 import collections
 import csv
 import difflib
+import os
 import re
 import sys
 from pathlib import Path
@@ -75,6 +76,17 @@ class Kinds:
         if self.block(a):
             return 'data'
         return None
+
+
+def write_like(path, text):
+    """Write a rewritten source whole (a temporary file, then a rename) with the line ends it had: read_text gave \\n for a
+    CRLF file, which a plain write_text turned into LF throughout (review 5 P47-7)"""
+    data = text.encode('latin-1')
+    if b'\r\n' in path.read_bytes():
+        data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    tmp = path.with_name(path.name + '.rewrite-tmp')
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
 def header_names():
@@ -1058,7 +1070,7 @@ def main():
         if new == old:
             continue
         if args.write:
-            p.write_text(new, encoding='latin-1')
+            write_like(p, new)
         else:
             sys.stdout.writelines(difflib.unified_diff(old.splitlines(True), new.splitlines(True), str(p), str(p)))
     where = stats.pop('_where', [])

@@ -241,8 +241,8 @@ class Translator:
         self.addr, self.size = addr, size
         o = exe.off(addr)
         self.ins = {i.address: i for i in exe.md.disasm(exe.data[o:o + size], addr)}
-        if sum(i.size for i in self.ins.values()) != size:
-            raise Manual('size does not decode')
+        # checked in translate(), inside the caller's try: raised here it ended the whole run (review 5 P54-4)
+        self.undecodable = sum(i.size for i in self.ins.values()) != size
         self.order = sorted(self.ins)
         self.tmp = 0
         self.calls: dict[tuple, int] = {}   # (address, conv, nargs) -> first seen
@@ -607,6 +607,8 @@ class Translator:
             at = nxt
 
     def translate(self) -> list[str]:
+        if self.undecodable:
+            raise Manual('size does not decode')
         out: list[str] = []
         self.run(self.addr, Path_(), out)
         return out
