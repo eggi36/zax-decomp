@@ -564,7 +564,9 @@ DWORD THISCALL Options_Read(void *, void *packet)
             fl<float>(dyn, 0x18) = fstp(fild64((long long)dw(options, 8)));
         }
     }
-    DWORD build = (DWORD)(uintptr_t)packet;   // the original reads into a stack slot it used before
+    // the original reads the build into a local of its frame nothing wrote before (lea ecx, [esp + 0x18] at 0x5abf8c):
+    // on a short read its value is the exe's stack bytes, not reproduced (docs/ORIGINAL_BUGS.md, "Not covered")
+    DWORD build = (DWORD)(uintptr_t)packet;
     pk_read_dword(packet, &build);
     if (build < fn<DWORD(__cdecl *)()>(0x5908b0)()) {
         BYTE *net = net_game();

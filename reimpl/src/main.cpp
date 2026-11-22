@@ -462,16 +462,35 @@ static void start(HINSTANCE inst)
         log("NetGraphs: the network traffic graphs are on (0x6d00ec = 1)");
     }
 
-    // /Original as a switch of its own (a map path or other value containing the text no longer counts; review
-    // 2026-11-14 #8): after the start, a blank or a quote, followed by the end, a blank or a quote
+    // /Original as an argument of its own (review 2026-11-14 #8 and the review of batch RV-8): the command line split
+    // into arguments as the C runtime does for plain cases (blanks and tabs separate, a quoted part belongs to its
+    // argument), and one argument has to be exactly /Original (any case); text inside another argument, such as a
+    // map path with "/Original" in it, does not count
     const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (starts_with(p, "/Original", 9) && (p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '"') &&
-            (!p[9] || p[9] == ' ' || p[9] == '\t' || p[9] == '"')) {
-            log("/Original: no hooks installed");
-            start_checks(check_after_ms, false, false, only);
-            return;
+    bool original = false;
+    for (const char *p = cmd; *p && !original;) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p)
+            break;
+        char arg[16];
+        int n = 0;
+        bool quoted = false, too_long = false;
+        for (; *p && (quoted || (*p != ' ' && *p != '\t')); p++) {
+            if (*p == '"')
+                quoted = !quoted;
+            else if (n < 15)
+                arg[n++] = *p;
+            else
+                too_long = true;
         }
+        original = !too_long && n == 9 && starts_with(arg, "/Original", 9);
+    }
+    if (original) {
+        log("/Original: no hooks installed");
+        start_checks(check_after_ms, false, false, only);
+        return;
+    }
     static char disabled[32768];
     const DWORD disabled_length = GetPrivateProfileStringA("Reimpl", "Disable", "", disabled, sizeof disabled, ini);
     if (disabled[0])

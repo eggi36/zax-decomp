@@ -989,6 +989,79 @@ void *__fastcall fake_create_from_file(ZString *path, DWORD flags, DWORD write_b
     return &g_fakes[5];
 }
 
+// CModel::ReadOwn 0x516ff0 on a scripted stream that ends early (review of batch RV-8): the presence byte goes into
+// the stream argument's slot, which holds the names' address before; a short read keeps its low byte, then the byte
+// before. Stand-ins: the count and the presence bytes from the script (short: the destination left), the path, the
+// name, the sequence's constructor and its binary read (0: the read stops there, as on a truncated file). The model
+// is a zeroed block (ReadOwn writes only +0x48, +0x4c, +0x68, +0x6c); the stream a fake whose byte 0x18 is 0.
+struct OwnScript {
+    DWORD count, bytes[8], short_mask;
+    int nbytes;
+};
+OwnScript g_own;
+BYTE *g_own_model;
+alignas(8) BYTE g_own_stream[0x40];
+DWORD THISCALL own_read_dword(void *, DWORD *out)
+{
+    *out = g_own.count;
+    ev('c', g_own.count);
+    return 1;
+}
+DWORD THISCALL own_read_byte(void *, BYTE *out)
+{
+    const int i = g_own.nbytes++;
+    const bool got = i < 8 && !(g_own.short_mask >> i & 1);
+    if (got)
+        *out = (BYTE)g_own.bytes[i];
+    // a byte kept from the names' address (the stream's without names) is a heap address's, which differs between the
+    // sides: logged as that, other kept bytes as they are
+    const DWORD names = *reinterpret_cast<DWORD *>(g_own_model + 0x68);
+    const BYTE from_address = (BYTE)(names ? names : ptrv(g_own_stream));
+    ev('y', got, !got && *out == from_address ? 0x100u : *out);
+    return got;
+}
+DWORD THISCALL own_read_string(void *, char **) { ev('s'); return 0; }
+DWORD __fastcall own_read_zstring(void *, void *) { ev('z'); return 0; }
+void *THISCALL own_seq_ctor(void *s) { ev('q', s ? 1 : 0); return s; }
+DWORD THISCALL own_read_binary(void *o, void *) { ev('b', o ? 1 : 0); return 0x1200; }
+DWORD model_read_own_case(DWORD &mask)
+{
+    mask = 0xff;
+    g_own = {};
+    g_own.count = 1 + random() % 5;
+    for (DWORD &b : g_own.bytes)
+        b = random() % 3 ? 0 : 1 + random() % 255;
+    g_own.short_mask = random() & 0xff;
+    alignas(8) BYTE model[0x80] = {};
+    g_own_model = model;
+    memset(g_own_stream, 0, sizeof g_own_stream);
+    DWORD r;
+    {
+        Patches p;
+        p.add(0x4a2270, (void *)&own_read_dword);
+        p.add(0x4a22a0, (void *)&own_read_byte);
+        p.add(0x4a2010, (void *)&own_read_string);
+        p.add(0x416310, (void *)&own_read_zstring);
+        p.add(0x55f7d0, (void *)&own_seq_ctor);
+        p.add(0x416fe0, (void *)&own_read_binary);
+        r = at<DWORD(THISCALL *)(void *, void *)>(0x516ff0)(model, g_own_stream);
+    }
+    const DWORD n = *reinterpret_cast<DWORD *>(model + 0x48);
+    BYTE **seqs = *reinterpret_cast<BYTE ***>(model + 0x4c);
+    st(n);
+    DWORD *names = *reinterpret_cast<DWORD **>(model + 0x68);
+    for (DWORD i = 0; seqs && i < n; i++) {
+        st(seqs[i] ? 1 : 0);
+        if (seqs[i])
+            pool_free(seqs[i], 0x6c);
+    }
+    if (seqs)
+        heap_free(seqs);
+    if (names)
+        heap_free(names - 1);   // the empty ZStrings hold no buffer
+    return r;
+}
+
 DWORD list_case(DWORD &mask)
 {
     for (int i = 0; i < 48; i++)
@@ -1534,6 +1607,8 @@ ZAX_CHECKS(models)
     accessors.report();
     for (unsigned seed = 1; seed <= (unsigned)scaled(200); seed++)
         two_sides(lists, "list", seed, [](DWORD &mask) { return list_case(mask); });
+    for (unsigned seed = 1; seed <= (unsigned)scaled(200); seed++)
+        two_sides(lists, "ReadOwn short read", seed, [](DWORD &mask) { return model_read_own_case(mask); });
     lists.report();
     // g_trace = true: every case logged before it runs (the last line names a case that ends the game)
     for (unsigned seed = 1; seed <= (unsigned)scaled(400); seed++)

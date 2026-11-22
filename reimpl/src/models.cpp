@@ -380,7 +380,12 @@ DWORD THISCALL CModel::ReadOwn(void *stream)
     sequences = static_cast<BYTE **>(heap_alloc(num_sequences * 4));
     const DWORD n = num_sequences;
     ZString *names = nullptr;
+    // the stream argument's slot holds the names' address (0x517042; the stream pointer when the block could not be
+    // had) and then every sequence's presence byte (0x517096, tested 0x5170a2): a short read keeps the address's low
+    // byte, then the byte before (review of batch RV-8)
+    DWORD slot = (DWORD)(uintptr_t)stream;
     if (DWORD *block = static_cast<DWORD *>(heap_alloc(n * 4 + 4))) {
+        slot = (DWORD)(uintptr_t)(block + 1);
         block[0] = n;
         names = reinterpret_cast<ZString *>(block + 1);
         if ((int)(n - 1) >= 0)
@@ -391,9 +396,8 @@ DWORD THISCALL CModel::ReadOwn(void *stream)
     memset(sequences, 0, num_sequences * 4);
     read_string(stream, &path);
     for (DWORD i = 0; i < num_sequences; i++) {
-        BYTE present;
-        read_byte(stream, &present);
-        if (!present)
+        read_byte(stream, &slot);
+        if (!(BYTE)slot)
             continue;
         if (static_cast<BYTE *>(stream)[0x18]) {
             DWORD len = 0;

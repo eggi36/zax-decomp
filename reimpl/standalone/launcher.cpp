@@ -403,10 +403,18 @@ void install()
     const char *cmd = GetCommandLineA();
     log_line("Command line: %s", cmd);
     // The game menu's "Load Map" button only on request, as zax-launcher since 2026-11-07 (the original Zax.exe has
-    // none); /NoLoadMap, the switch before, is the default now and needs no handling
+    // none); /NoLoadMap, the switch before, is the default now and needs no handling. [Reimpl] LoadMap=1 in
+    // Zax-Reimpl.ini next to the exe asks for it too: the comparison sets replay plays recorded with a launcher that
+    // added the button, and a switch would change the command line's length (docs/DECOMPILATION.md 16, batch RV-8)
+    char ini[MAX_PATH + 16];
+    exe_dir(ini);
+    lstrcatA(ini, "Zax-Reimpl.ini");
     if (has_switch(cmd, "/LoadMap")) {
         g_load_map = true;
         log_line("Game menu: Load Map button enabled");
+    } else if (GetPrivateProfileIntA("Reimpl", "LoadMap", 0, ini)) {
+        g_load_map = true;
+        log_line("Game menu: Load Map button enabled ([Reimpl] LoadMap=1 in Zax-Reimpl.ini)");
     }
     if (has_switch(cmd, "/Cheats"))
         install_cheats();
