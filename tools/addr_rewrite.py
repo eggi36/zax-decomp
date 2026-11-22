@@ -34,7 +34,9 @@ import csv
 import difflib
 import os
 import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game_paths  # noqa: E402
@@ -79,14 +81,20 @@ class Kinds:
 
 
 def write_like(path, text):
-    """Write a rewritten source whole (a temporary file, then a rename) with the line ends it had: read_text gave \\n for a
-    CRLF file, which a plain write_text turned into LF throughout (review 5 P47-7)"""
+    """Write a rewritten source whole (a temporary file of its own in the same folder, then a rename) with the line ends and the
+    mode it had: read_text gave \\n for a CRLF file, which a plain write_text turned into LF throughout (review 5 P47-7)"""
     data = text.encode('latin-1')
     if b'\r\n' in path.read_bytes():
         data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-    tmp = path.with_name(path.name + '.rewrite-tmp')
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def header_names():

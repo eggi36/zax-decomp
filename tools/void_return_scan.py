@@ -84,15 +84,8 @@ from capstone import x86
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 from exe_classes import Exe  # noqa: E402
+from zax_jobs import zax_jobs  # noqa: E402  ZAX_JOBS, else 4 (batch RV-11)
 
-
-def zax_jobs():
-    """At most ZAX_JOBS compiles or workers at a time, default 4: several batches share the machine (batch RV-11; reimpl/build.sh
-    exports the same limit)."""
-    v = os.environ.get('ZAX_JOBS', '').strip() or '4'
-    if not v.isdigit() or int(v) < 1:
-        sys.exit(f'ZAX_JOBS must be a positive number, not {v!r}')
-    return int(v)
 
 
 CXXFLAGS = ('-target i386-pc-windows-msvc -march=pentiumpro -mno-sse -mlong-double-80 -std=c++20 -ffreestanding '

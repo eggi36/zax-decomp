@@ -748,6 +748,7 @@ class Source:
         self.aliases = {}    # file -> alias -> type (using A = B;)
         self.classes = {}    # class name -> [(tokens, body start, body end)]
         self.macros = collections.defaultdict(dict)   # file -> name -> (params, body text)
+        self.macro_bodied = collections.defaultdict(set)   # file -> function-like macros with at least one non-empty definition
         paths = sorted(p for p in SRC.iterdir() if p.suffix in ('.cpp', '.h', '.inc') and p.is_file())
         paths += sorted(p for p in (SRC / 'libc').rglob('*.h'))
         paths += sorted(p for p in (SRC / 'libs').glob('*.[ch]'))
@@ -792,6 +793,8 @@ class Source:
                 ps = [x.strip() for x in params.split(',') if x.strip()]
                 ps = ['__VA_ARGS__' if x == '...' else x for x in ps]
                 self.macros[rel][name] = (ps, body)
+                if body.strip():
+                    self.macro_bodied[rel].add(name)   # one definition with a body is enough (an #if/#else pair keeps both)
                 self.defs[name].append(Def(name, name, rel, line, toks, (0, len(toks)), ps, macro=True))
             elif toks:
                 self.consts[rel].setdefault(name, ('expr', toks))
@@ -1062,13 +1065,16 @@ class Source:
         return []
 
     def empty_macros(self, rel):
-        """the function-like macros with an empty body that the file sees: its own, its headers' and, below a folder
+        """the function-like macros whose every definition is empty that the file sees: its own, its headers' and, below a folder
         (a library), those of its folder's files (included by a name the closure does not resolve)"""
         if rel not in self._empty:
             folder = rel.rsplit('/', 1)[0] if '/' in rel else ''
             files = set(self.closure(rel)) | ({f for f in self.files if f.startswith(folder + '/') and '/' not in f[len(folder) + 1:]}
                                              if folder else set())
-            self._empty[rel] = {n for f in files for n, (_, body) in self.macros.get(f, {}).items() if not body.strip()}
+            bodied = set().union(*(self.macro_bodied.get(f, set()) for f in files))
+            # empty only if every definition the file sees is empty (review of RV-11: soft_math.h's ZAX_WIDE_REAL is empty in
+            # one #if branch only, and strip_inactive keeps both)
+            self._empty[rel] = {n for f in files for n, (_, body) in self.macros.get(f, {}).items() if not body.strip()} - bodied
         return self._empty[rel]
 
     def closure(self, rel):

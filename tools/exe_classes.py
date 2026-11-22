@@ -119,8 +119,6 @@ def registrations(exe):
             r, src = op[:3], op[5:]
             mm = re.match(r'^dword ptr \[(0x[0-9a-f]+)\]$', src)
             regs[r] = ('var', int(mm.group(1), 16)) if mm else None
-        elif m not in ('cmp', 'test') and re.match(r'^e[a-z]{2}\b', op):
-            regs[op[:3]] = None   # any other write (xor, lea, pop, or): no longer the getter's value (review 5 P48-6)
         elif m == 'call':
             t = imm(op)
             if t == REG_CLASS:
@@ -131,7 +129,10 @@ def registrations(exe):
                 g = getter(exe, t)
                 regs['eax'] = ('var', g) if g else None
             else:
-                regs['eax'] = None
+                regs['eax'] = None   # call esi, call [x]: the result unknown
+        elif m not in ('cmp', 'test', 'jmp') and re.match(r'^e[a-z]{2}\b', op):
+            regs[op[:3]] = None   # any other write (xor, lea, pop, or): no longer the getter's value (review 5 P48-6; after
+            # the call branch, so `call esi` still forgets eax: review of RV-11)
     return out
 
 
