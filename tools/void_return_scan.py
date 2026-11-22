@@ -55,7 +55,7 @@ Replacements written in assembly (labels of the sources' asm blocks, `naked` fun
 and are not scanned; the library replacements of zlib and Ogg Vorbis (C variables naming the original functions) are
 compiled from the original sources and keep their types.
 
-    .venv/bin/python -I tools/void_return_scan.py [--exe "$(python3 -I tools/game_paths.py exe)"] [--jobs 8] [--verbose]
+    .venv/bin/python -I tools/void_return_scan.py [--exe "$(python3 -I tools/game_paths.py exe)"] [--jobs N (default ZAX_JOBS, else 4)] [--verbose]
         [--assume-void 0x49b1d0]     (shows a known case: batch 6-12's TurnDischarge as it was)
         [--no-sources]               (parts 1-4 and 6 only, without the clang runs over the sources)
 
@@ -84,6 +84,16 @@ from capstone import x86
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 from exe_classes import Exe  # noqa: E402
+
+
+def zax_jobs():
+    """At most ZAX_JOBS compiles or workers at a time, default 4: several batches share the machine (batch RV-11; reimpl/build.sh
+    exports the same limit)."""
+    v = os.environ.get('ZAX_JOBS', '').strip() or '4'
+    if not v.isdigit() or int(v) < 1:
+        sys.exit(f'ZAX_JOBS must be a positive number, not {v!r}')
+    return int(v)
+
 
 CXXFLAGS = ('-target i386-pc-windows-msvc -march=pentiumpro -mno-sse -mlong-double-80 -std=c++20 -ffreestanding '
             '-fno-builtin -fno-exceptions -fno-rtti -fsyntax-only').split()
@@ -1011,7 +1021,7 @@ def origin_kind(o) -> str:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--exe', default=None, help='default: the build 1308 exe of tools/game_paths.py')
-    ap.add_argument('--jobs', type=int, default=8)
+    ap.add_argument('--jobs', type=int, default=None, help='default: ZAX_JOBS, else 4')
     ap.add_argument('--verbose', action='store_true', help='print every call site with a read')
     ap.add_argument('--assume-void', default='', help='comma-separated addresses to treat as declared void (to show '
                     'that the scan finds a known case, e.g. 0x49b1d0, the TurnDischarge of batch 6-12)')
@@ -1019,6 +1029,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     args.exe = args.exe or game_paths.exe_arg()
 
+    args.jobs = args.jobs or zax_jobs()
     hooks = hook_table(args.jobs)
     by_addr = {}
     for h in hooks:
