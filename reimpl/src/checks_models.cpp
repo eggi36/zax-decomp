@@ -994,11 +994,16 @@ void *__fastcall fake_create_from_file(ZString *path, DWORD flags, DWORD write_b
 // before. Stand-ins: the count and the presence bytes from the script (short: the destination left), the path, the
 // name, the sequence's constructor and its binary read (0: the read stops there, as on a truncated file). The model
 // is a zeroed block (ReadOwn writes only +0x48, +0x4c, +0x68, +0x6c); the stream a fake whose byte 0x18 is 0.
+// The name's terminator (0x5170fd) goes into a byte of the exe's frame that nothing writes before and nothing reads
+// after ([esp+0x13], the top byte of the local at entry-8; the C++ has its own local): a short read there keeps stack
+// garbage of either side, logged as a stand-in (round m55: 0x73 / 0x72) and counted for a log line.
 struct OwnScript {
     DWORD count, bytes[8], short_mask;
     int nbytes;
+    bool terminator;   // the next byte read is the name's terminator (set by the name's read)
 };
 OwnScript g_own;
+DWORD g_own_kept[2], g_own_kept_last[2];   // per side: terminators kept from the frame, the last one's byte
 BYTE *g_own_model;
 alignas(8) BYTE g_own_stream[0x40];
 DWORD THISCALL own_read_dword(void *, DWORD *out)
@@ -1017,11 +1022,23 @@ DWORD THISCALL own_read_byte(void *, BYTE *out)
     // sides: logged as that, other kept bytes as they are
     const DWORD names = *reinterpret_cast<DWORD *>(g_own_model + 0x68);
     const BYTE from_address = (BYTE)(names ? names : ptrv(g_own_stream));
-    ev('y', got, !got && *out == from_address ? 0x100u : *out);
+    const bool terminator = g_own.terminator;
+    g_own.terminator = false;
+    if (!got && terminator) {
+        g_own_kept[g_side]++;
+        g_own_kept_last[g_side] = *out;
+    }
+    // a terminator kept from the frame's garbage: 0x200 (dead in both, not compared)
+    ev('y', got, got ? *out : terminator ? 0x200u : *out == from_address ? 0x100u : *out);
     return got;
 }
 DWORD THISCALL own_read_string(void *, char **) { ev('s'); return 0; }
-DWORD __fastcall own_read_zstring(void *, void *) { ev('z'); return 0; }
+DWORD __fastcall own_read_zstring(void *, void *)
+{
+    ev('z');
+    g_own.terminator = true;
+    return 0;
+}
 void *THISCALL own_seq_ctor(void *s) { ev('q', s ? 1 : 0); return s; }
 DWORD THISCALL own_read_binary(void *o, void *) { ev('b', o ? 1 : 0); return 0x1200; }
 DWORD model_read_own_case(DWORD &mask)
@@ -1609,6 +1626,8 @@ ZAX_CHECKS(models)
         two_sides(lists, "list", seed, [](DWORD &mask) { return list_case(mask); });
     for (unsigned seed = 1; seed <= (unsigned)scaled(200); seed++)
         two_sides(lists, "ReadOwn short read", seed, [](DWORD &mask) { return model_read_own_case(mask); });
+    log("  models: ReadOwn short read: terminators kept from the frame %u / %u, the last one %02x / %02x (not compared)",
+        g_own_kept[0], g_own_kept[1], g_own_kept_last[0], g_own_kept_last[1]);
     lists.report();
     // g_trace = true: every case logged before it runs (the last line names a case that ends the game)
     for (unsigned seed = 1; seed <= (unsigned)scaled(400); seed++)
