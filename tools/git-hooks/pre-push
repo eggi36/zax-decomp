@@ -34,8 +34,8 @@
 #     a merged side branch); anywhere, a file named
 #     Zax.exe, Zax.CFG (the CD key) or Local.txt, or ending in .dat .red .zax .way .rds .frm .frm16 .seq .seq16 .mdl
 #     .mdl16 .wav .ogg .bik .pal .bmp .tga .zgt .sty .can .quips .foo .dificulty .pk .pak (any case; the types of
-#     DATA.dat and Editor.pak); a binary file that is a zip (Data.dat and the .RED packs are zips), an exe/dll (MZ),
-#     Bink, Ogg, RIFF WAVE or a BMP; a text line "CD Key=<value>" (a Zax.CFG's key under another name); any file over
+#     DATA.dat and Editor.pak) or .zxbc (zax-redone's local beta compass, batch UI-S: game art); a binary file that is a
+#     zip (Data.dat and the .RED packs are zips), an exe/dll (MZ), Bink, Ogg, RIFF WAVE, a BMP or a beta compass ("ZXBC"); a text line "CD Key=<value>" (a Zax.CFG's key under another name); any file over
 #     20 MB. GAME_DATA_ALLOW lists the paths exempt from these (small test fixtures; none in any of the repositories,
 #     checked with git ls-files and the whole history on 2026-11-14 and 2026-11-22);
 #   - images (.png .jpg .jpeg .gif .ico .webp by name, PNG/JPEG/GIF/WebP/ICO by content): game art cannot be told from a
@@ -103,7 +103,7 @@ VM_NAME_KEYS = {'lan.host', 'lan.client', 'lan.client2', 'macvm.name', 'exclude'
 SKIP_KEYS = {'share_root'}
 GAME_EXT = ('.dat', '.red', '.zax', '.way', '.rds', '.frm', '.frm16', '.seq', '.seq16', '.mdl', '.mdl16',
             '.wav', '.ogg', '.bik', '.pal', '.bmp', '.tga', '.zgt', '.sty', '.can', '.quips', '.foo', '.dificulty',
-            '.pk', '.pak')
+            '.pk', '.pak', '.zxbc')
 MAX_SIZE = 20 << 20
 ZERO = '0' * 40
 
@@ -360,8 +360,9 @@ if blobs:
         if len(data) > MAX_SIZE and not exempt:
             find('%s is larger than %d MB' % (where, MAX_SIZE >> 20))
         if binary and not exempt and (data[:4] in (b'PK\x03\x04', b'OggS') or data[:2] in (b'MZ', b'BM')
-                                      or data[:3] in (b'BIK', b'KB2') or (data[:4] == b'RIFF' and data[8:12] == b'WAVE')):
-            find('%s is a zip, exe, Bink, Ogg, WAVE or BMP file (game data?)' % where)
+                                      or data[:3] in (b'BIK', b'KB2') or (data[:4] == b'RIFF' and data[8:12] == b'WAVE')
+                                      or data[:4] == b'ZXBC'):
+            find('%s is a zip, exe, Bink, Ogg, WAVE, BMP or beta compass file (game data?)' % where)
         if (data[:8] == b'\x89PNG\r\n\x1a\n' or data[:3] == b'\xff\xd8\xff' or data[:4] == b'GIF8'
                 or (data[:4] == b'RIFF' and data[8:12] == b'WEBP') or (binary and data[:4] == b'\x00\x00\x01\x00')) and \
                 not all(p.startswith(IMAGE_ALLOW.get(repo, ())) for p in paths):
