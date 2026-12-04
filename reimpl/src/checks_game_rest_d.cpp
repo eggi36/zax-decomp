@@ -5,7 +5,7 @@
 //    items of the other definitions under the cheat flags), GiveItemsToPlayers (0-3 players, 0-3 names,
 //    default items copied or new items), a net player's item record (records running out, icons from the
 //    definition or its type), a player joined, the start game info read, the default key bindings (with and
-//    without the INI, the flag's other bytes), the game object's keys (Escape skipping a sequence that ends
+//    without the INI, the flag's other bytes), the game object's keys (Space skipping a sequence that ends
 //    or not, F5 with the reporter's window list, F9 with a living or dead character, multiplayer refusals,
 //    other keys, a skip already running).
 //  - Directly (side 0 with the module's hooks out): Pack and Unpack on buffers of 0 to 6000 bytes (zeros,
