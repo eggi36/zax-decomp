@@ -4,7 +4,7 @@
 //     (GiveItemsToPlayers 0x5a26f0, used by the custom rules' Sphere of Zin options), the n-th item of an
 //     inventory in category order (0x5b2aa0), a net player's record of an item (0x5b7f00);
 //   - the game object's default key bindings (0x59c550, slot 41 of the application) and its keys F5 (quick
-//     save), F9 (quick load) and Escape while a sequence plays (0x5a10a0);
+//     save), F9 (quick load) and Space while a sequence plays (0x5a10a0);
 //   - the net game's "a player joined" slot (0x5ba9c0) and the client's read of the start game info
 //     (0x5bce30, the reader 0x714490's slot 2; docs/functions.csv calls it CZaxSaveGameStats::vf28);
 //   - Pack/Unpack (0x5c3b40/0x5c3ba0: zlib compress2/uncompress into a new block, for the temp file fields).
@@ -393,7 +393,7 @@ void *THISCALL DefaultKeyBindings(void *, DWORD read_ini)
 struct GameKeys {
     BYTE &b(DWORD off) { return field<BYTE>(this, off); }
 
-    // 0x5a10a0 (the game object's key slot: key): nothing (al 0) while a skip runs (+0x589). Escape (0x20)
+    // 0x5a10a0 (the game object's key slot: key): nothing (al 0) while a skip runs (+0x589). Space (0x20)
     // while a sequence plays (slot 84) skips it: the status text 0x713e98, then up to 300 seconds of the game
     // in steps of +0x5c (slot 3) until the sequence ends; a sequence that does not end is ended (the save
     // data's +0x2c, CBeginNonInteractiveSequenceAction::EndScene) or reported (slots 17 and 16). F5 (0x1e)
