@@ -32,6 +32,9 @@ namespace zax {
 
 static HANDLE g_log = INVALID_HANDLE_VALUE;
 
+namespace crt {
+void __cdecl parse_cmdline(char *cmdstart, char **argv, char *args, int *numargs, int *numchars);   // crt_startup.cpp
+}
 void api_trace_install(const char *ini);   // api_trace.cpp: [Reimpl] TraceApi=1
 void api_trace_flush();
 void replay_install(const char *ini);   // replay.cpp: [Reimpl] Record=1 / Replay=1 / FrameLog=1
@@ -462,29 +465,28 @@ static void start(HINSTANCE inst)
         log("NetGraphs: the network traffic graphs are on (0x6d00ec = 1)");
     }
 
-    // /Original as an argument of its own (review 2026-11-14 #8 and the review of batch RV-8): the command line split
-    // into arguments as the C runtime does for plain cases (blanks and tabs separate, a quoted part belongs to its
-    // argument), and one argument has to be exactly /Original (any case); text inside another argument, such as a
-    // map path with "/Original" in it, does not count
-    const char *cmd = GetCommandLineA();
+    // /Original as an argument of its own (review 2026-11-14 #8, the review of batch RV-8 and review 6 #6): the
+    // command line split into arguments by the exe's own C runtime rules, the reimplemented parse_cmdline 0x5daef2
+    // (MSVC 6: the program name up to the next quote, 2n backslashes before a quote give n and toggle the quoting,
+    // 2n+1 give n and a literal quote, "" inside quotes gives one quote and ends the quoting); one argument after the
+    // program name has to be exactly /Original (any case), so text inside another argument, such as a map path with
+    // "/Original" in it or a quoted path ending in a backslash, does not count. DllMain runs before the runtime's
+    // initializers: the exe's _mbctype is still empty, so no byte counts as a lead byte here (the exe's own split
+    // uses the ANSI code page's; docs/DECOMPILATION.md 16, batch RV-16). Static buffers: no heap block and no deep
+    // stack use before the game starts. A command line is at most 32767 characters (CreateProcess).
+    static char cmd_args[32772];
+    static char *cmd_argv[16388];
+    char *cmd = const_cast<char *>(GetCommandLineA());   // parse_cmdline only reads it
     bool original = false;
-    for (const char *p = cmd; *p && !original;) {
-        while (*p == ' ' || *p == '\t')
-            p++;
-        if (!*p)
-            break;
-        char arg[16];
-        int n = 0;
-        bool quoted = false, too_long = false;
-        for (; *p && (quoted || (*p != ' ' && *p != '\t')); p++) {
-            if (*p == '"')
-                quoted = !quoted;
-            else if (n < 15)
-                arg[n++] = *p;
-            else
-                too_long = true;
-        }
-        original = !too_long && n == 9 && starts_with(arg, "/Original", 9);
+    int numargs = 0, numchars = 0;
+    crt::parse_cmdline(cmd, nullptr, nullptr, &numargs, &numchars);
+    if (numargs > (int)(sizeof cmd_argv / sizeof *cmd_argv) || numchars > (int)sizeof cmd_args)
+        log("Warning: the command line (%d arguments, %d characters) is too long for the /Original test", numargs,
+            numchars);
+    else {
+        crt::parse_cmdline(cmd, cmd_argv, cmd_args, &numargs, &numchars);
+        for (int i = 1; i < numargs - 1 && !original; i++)    // numargs counts the null entry at the end
+            original = lstrlenA(cmd_argv[i]) == 9 && starts_with(cmd_argv[i], "/Original", 9);
     }
     if (original) {
         log("/Original: no hooks installed");
