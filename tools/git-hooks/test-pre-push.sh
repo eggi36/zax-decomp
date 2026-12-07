@@ -16,12 +16,15 @@ cat > "$tmp/local.json" <<EOF
  "lan": {"host": "QVMH-01", "client": "QVMC-01", "client2": "QVMC-02", "host_ip": "10.79.68.57",
          "names": ["Plyrzork", "Plyrwemb"], "game_host_ip": "10.79.68.58"},
  "macvm": {"name": "QMACVM", "host": "10.79.69.5", "user": "qmacuser", "key": "~/.ssh/qmackey"},
- "private_words": ["Quxblorf", "Fnordel"], "exclude": ["QVMX-09"]}
+ "private_words": ["Quxblorf", "Fnordel"], "exclude": ["QVMX-09"], "setup_words": ["Qcpuword", "Qfarshare"]}
 EOF
 printf '{"private_words": []}\n' > "$tmp/nowords.json"
+printf '{"private_words": ["Quxblorf"]}\n' > "$tmp/nosetup.json"
+printf '{"private_words": ["Quxblorf"], "setup_words": ["CpuTypeWord", "RemovedShareName"]}\n' > "$tmp/placeholder.json"
+printf '{"private_words": ["Quxblorf"], "setup_words": ["Qcpuword", "Qx"]}\n' > "$tmp/shortsetup.json"
 export ZAX_LOCAL_JSON="$tmp/local.json"
 unset ZAX_PREPUSH_ALL
-fails=0 tag= hookenv= expect= line=
+fails=0 tag= hookenv= expect= line= url=
 
 setup() {  # setup <folder name>: a repository with one clean commit, $base
     repo="$tmp/$1"
@@ -34,14 +37,14 @@ run() {  # run <expected exit> <case> [<remote_sha>]: the hook on HEAD (and on $
     [ -z "$line" ] && line="refs/heads/main $(git rev-parse HEAD) refs/heads/main $old"
     [ -n "$tag" ] && line="$line
 refs/tags/$tag $(git rev-parse "refs/tags/$tag") refs/tags/$tag $zero"
-    printf '%s\n' "$line" | env $hookenv "$hook" origin url >"$tmp/out" 2>&1
+    printf '%s\n' "$line" | env $hookenv "$hook" origin "$url" >"$tmp/out" 2>&1
     got=$?
     [ "$got" -ne 0 ] && got=1
     grep -qE 'Traceback|git [a-z-]+ failed' "$tmp/out" && got=error   # a refusal must come from a finding
     # a refusal for another reason than the case's is no pass (review5 P55-6)
     [ "$got" = 1 ] && [ -n "$expect" ] && ! grep -qF -- "$expect" "$tmp/out" && got="1 without \"$expect\""
     if [ "$got" = "$want" ]; then echo "ok    $name"; else echo "FAIL  $name (exit $got, expected $want)"; sed 's/^/      /' "$tmp/out"; fails=$((fails + 1)); fi
-    git reset -q --hard "$base"; git tag -d "$tag" >/dev/null 2>&1; tag= hookenv= expect= line=
+    git reset -q --hard "$base"; git tag -d "$tag" >/dev/null 2>&1; tag= hookenv= expect= line= url=
 }
 commit() {  # commit <path> <content printf format> [git commit options...]
     p=$1 c=$2; shift 2
@@ -64,6 +67,9 @@ commit a.txt 'fine\n' -m 'path /Users/''someone/x' && expect="a home folder path
 commit 'docs/QSHR-01.txt' 'fine\n' -m ok && expect="test setup" run 1 "file name: share prefix"
 commit 'docs/plyrzork.txt' 'fine\n' -m ok && expect="test setup" run 1 "file name: player name in another case (any case since RV-10)"
 commit 'docs/Plyrzork.txt' 'fine\n' -m ok && expect="test setup" run 1 "file name: player name"
+commit a.txt 'fine\n' -m ok && line="refs/heads/QVMH-01-fix $(git rev-parse HEAD) refs/heads/QVMH-01-fix $zero" && expect="ref name" run 1 "ref name: VM name in a new branch"
+commit a.txt 'fine\n' -m ok && line="refs/heads/main $(git rev-parse HEAD) refs/tags/qcpuword-1 $zero" && expect="ref name" run 1 "ref name: CPU word in the remote ref"
+commit a.txt 'fine\n' -m ok && line="refs/heads/fix-1 $(git rev-parse HEAD) refs/heads/fix-1 $zero" && run 0 "ref name: a clean new branch"
 commit a.txt 'host 10.79.68.200\n' -m ok && expect="test setup" run 1 "content: address /24 prefix"
 commit a.txt 'key ~/.ssh/qmackey\n' -m ok && expect="test setup" run 1 "content: mac VM key"
 commit a.txt 'QVMX-09 is busy\n' -m ok && expect="a VM name" run 1 "content: excluded VM name"
@@ -103,6 +109,20 @@ commit sub/blob.bin 'MZ\220\000\003\000' -m ok && expect="is a zip, exe" run 1 "
 commit gamedata/readme.txt 'fine\n' -m ok && expect="contains gamedata/" run 1 "game data: gamedata/"
 commit a.txt 'see qshr-01\n' -m ok && expect="test setup" run 1 "content: share prefix in another case (review4 C7)"
 commit a.txt 'on QMACVM\n' -m ok && expect="a VM name" run 1 "content: mac VM name"
+commit a.txt 'checked on the qcpuword node\n' -m ok && expect="setup word" run 1 "content: setup word in another case (NI-1, review 6 tools 3)"
+commit a.txt 'fine\n' -m 'from /Volumes/Qfarshare/x' && expect="setup word" run 1 "message: setup word (the remote share's name)"
+commit sub/levels.tgz 'fine\n' -m ok && expect="is an archive" run 1 "archive by name: .tgz (NI-1, review 6 tools 4)"
+commit sub/levels.7Z 'fine\n' -m ok && expect="is an archive" run 1 "archive by name: .7z in another case"
+commit sub/blob.bin '\037\213\010\000\000\000\000\000' -m ok && expect="an archive or a compressed file" run 1 "archive by content: gzip"
+commit sub/blob.bin '7z\274\257\047\034\000\004' -m ok && expect="an archive or a compressed file" run 1 "archive by content: 7z"
+commit sub/blob.bin '\3757zXZ\000\000\004' -m ok && expect="an archive or a compressed file" run 1 "archive by content: xz"
+commit sub/blob.bin 'BZh91AY&SY\000\001' -m ok && expect="an archive or a compressed file" run 1 "archive by content: bzip2"
+commit sub/blob.bin 'Rar!\032\007\001\000' -m ok && expect="an archive or a compressed file" run 1 "archive by content: rar"
+commit sub/blob.bin '\050\265\057\375\000\000' -m ok && expect="an archive or a compressed file" run 1 "archive by content: zstd"
+commit sub/blob.bin 'MSCF\000\000\000\000' -m ok && expect="an archive or a compressed file" run 1 "archive by content: cabinet"
+mkdir -p sub && { printf 'a.zax\000'; head -c 251 /dev/zero; printf 'ustar\000'; head -c 250 /dev/zero; } > sub/blob.bin
+git add -f sub/blob.bin && git commit -qm ok && expect="an archive or a compressed file" run 1 "archive by content: tar (ustar)"
+commit a.txt 'BZh is the start of a bzip2 file\n' -m ok && run 0 "text naming an archive's magic"
 commit a.txt 'user qmacuser\n' -m ok && expect="test setup" run 1 "content: mac VM user"
 commit a.txt 'ssh 10.79.69.5\n' -m ok && expect="test setup" run 1 "content: mac VM host"
 commit a.txt 'QVMC-02 joins\n' -m ok && expect="a VM name" run 1 "content: second LAN client"
@@ -165,12 +185,27 @@ commit b.txt 'fine\n' -m 'Clean' && run 0 "unknown old remote value: the remote'
 # the file is required
 commit a.txt 'fine\n' -m ok && hookenv="ZAX_LOCAL_JSON=$tmp/missing.json" expect="not found" run 1 "local.json missing"
 commit a.txt 'fine\n' -m ok && hookenv="ZAX_LOCAL_JSON=$tmp/nowords.json" expect="no \"private_words\"" run 1 "local.json without private_words"
+commit a.txt 'fine\n' -m ok && hookenv="ZAX_LOCAL_JSON=$tmp/nosetup.json" expect="setup_words" run 1 "local.json without setup_words (review NI-1 7)"
+commit a.txt 'fine\n' -m ok && hookenv="ZAX_LOCAL_JSON=$tmp/placeholder.json" expect="setup_words" run 1 "local.json with the example's placeholder setup_words"
+commit a.txt 'fine\n' -m ok && hookenv="ZAX_LOCAL_JSON=$tmp/shortsetup.json" expect="setup_words" run 1 "local.json with a setup word under 4 characters"
 # zax-redone and zax-testtools may name the VMs, nothing else
 setup zax-redone
 commit a.txt 'QVMH-01 and QVMC-02\n' -m 'Seen on QVMX-09' && run 0 "private repository: VM names"
 commit a.txt 'qvmh-01 and Qvmc-02\n' -m 'Seen on qvmx-09' && run 0 "private repository: VM names in another case"
 commit a.txt 'QSHR-01\n' -m ok && expect="test setup" run 1 "private repository: share prefix"
 commit a.txt 'fine\n' -m 'Quxblorf' && expect="a private word" run 1 "private repository: private word"
+commit a.txt 'the qcpuword node, Qfarshare\n' -m ok && run 0 "private repository: setup words"
+# the push URL's repository (NI-1, review 6 tools 7): a private folder pushed to a public repository's URL takes the public rules
+commit a.txt 'QVMH-01\n' -m ok && url="https://example.com/someone/zax-decomp.git" expect="a VM name" run 1 "private folder, public URL: VM name refused"
+commit a.txt 'on qcpuword\n' -m ok && url="git${at}example.com:someone/zax-launcher" expect="setup word" run 1 "private folder, public URL (scp form, no .git): setup word refused"
+commit a.txt 'QVMH-01\n' -m ok && url="https://example.com/someone/zax-testtools.git" run 0 "private folder, private URL: VM name allowed"
+commit a.txt 'QVMH-01\n' -m ok && url="/some/where/mirror.git" expect="a VM name" run 1 "private folder, a URL naming no known repository (a mirror, a fork): the public rules (review NI-1 6)"
+commit a.txt 'QVMH-01\n' -m ok && url="https://example.com/someone/Zax-Decomp.git" expect="a VM name" run 1 "private folder, public URL in other case: refused"
+commit a.txt 'QVMH-01\n' -m ok && url="/some/where/zax-decomp/.git" expect="a VM name" run 1 "private folder, public URL ending in /.git: refused"
+commit a.txt 'QVMH-01\n' -m ok && url="file:///some/where/zax-decomp/.git/" expect="a VM name" run 1 "private folder, file URL to a public repository's .git: refused"
+commit a.txt 'QVMH-01\n' -m ok && url="https://example.com/someone/ZAX-TESTTOOLS" run 0 "private folder, private URL in other case: allowed"
+commit a.txt 'QVMH-01\n' -m ok && url="/some/where/archive/zax-decomp-archive" run 0 "private folder, a local archive copy: the folder's rules"
+commit a.txt 'QVMH-01\n' -m ok && url="https://example.com/archive/fork.git" expect="a VM name" run 1 "private folder, a remote URL through a folder archive: still public rules"
 
 # zax-decomp's exemption covers its published objects by SHA-1 only: a new commit with a VM name is refused there
 setup zax-decomp
@@ -185,6 +220,7 @@ setup zax-launcher
 commit docs/images/start.png '\211PNG\r\n\032\n\000' -m ok && run 0 "zax-launcher: docs/images/*.png allowed"
 commit docs/other/start.png '\211PNG\r\n\032\n\000' -m ok && expect="an image outside" run 1 "zax-launcher: an image elsewhere"
 commit docs/images/start.png '\211PNG\r\n\032\nQuxblorf\000' -m ok && expect="a private word" run 1 "zax-launcher: an allowed image is still scanned"
+commit docs/images/start.png '\211PNG\r\n\032\n\000' -m ok && url="https://example.com/someone/zax-decomp.git" expect="an image outside" run 1 "zax-launcher folder, zax-decomp URL: the URL's image folders"
 
 [ "$fails" -eq 0 ] && echo "all cases as expected" || echo "$fails case(s) failed"
 [ "$fails" -eq 0 ]

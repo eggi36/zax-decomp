@@ -15,7 +15,9 @@
 #     the words of "private_words" and the VM names (below) in any case, the rest as written. Not used: "share_root"
 #     (the generic mount folder).
 #     In zax-redone and zax-testtools (private) the VM names (lan.host, lan.client, lan.client2, macvm.name, exclude)
-#     are allowed in files and messages: their docs and tools work with them. In zax-decomp's history as published on
+#     and the words of "setup_words" (names of the test setup the private docs use: the x86 nodes' CPU type, the remote
+#     share's name; zax-testtools batch NI-1, review 6 tools finding 3) are allowed in files and messages: their docs and
+#     tools work with them; everywhere else they are refused in any case. In zax-decomp's history as published on
 #     2026-11-22 one commit message and 15 blobs (docs/DECOMPILATION.md, docs/TODO.md) name such labels, in zax-editor's
 #     10 and zax-formats' 3 blobs of CLAUDE.md: exactly those (VM_NAME_EXEMPT, by full SHA-1) are exempt from the VM
 #     name check, every other check still applies to them, and anything new is checked (the owner's decisions of
@@ -35,20 +37,33 @@
 #     Zax.exe, Zax.CFG (the CD key) or Local.txt, or ending in .dat .red .zax .way .rds .frm .frm16 .seq .seq16 .mdl
 #     .mdl16 .wav .ogg .bik .pal .bmp .tga .zgt .sty .can .quips .foo .dificulty .pk .pak (any case; the types of
 #     DATA.dat and Editor.pak) or .zxbc (zax-redone's local beta compass, batch UI-S: game art); a binary file that is a
-#     zip (Data.dat and the .RED packs are zips), an exe/dll (MZ), Bink, Ogg, RIFF WAVE, a BMP or a beta compass ("ZXBC"); a text line "CD Key=<value>" (a Zax.CFG's key under another name); any file over
+#     zip (Data.dat and the .RED packs are zips), an exe/dll (MZ), Bink, Ogg, RIFF WAVE, a BMP or a beta compass ("ZXBC");
+#     an archive by name (.zip .7z .rar .gz .tgz .bz2 .xz .zst .tar .cab .lzh .arj) or by content (gzip, 7z, xz, bzip2, rar,
+#     zstd, a ustar tar, a cabinet; review 6 tools finding 4: a .tgz of levels passed); a text line "CD Key=<value>" (a Zax.CFG's key under another name); any file over
 #     20 MB. GAME_DATA_ALLOW lists the paths exempt from these (small test fixtures; none in any of the repositories,
 #     checked with git ls-files and the whole history on 2026-11-14 and 2026-11-22);
 #   - images (.png .jpg .jpeg .gif .ico .webp by name, PNG/JPEG/GIF/WebP/ICO by content): game art cannot be told from a
 #     screenshot by the hook, so an image is refused except below IMAGE_ALLOW's folders (the README screenshots of
 #     zax-launcher and zax-editor, the owner's decision of 2026-11-14).
+# Ref names (the pushed branch or tag, local and remote) are checked like file names (review NI-1 8).
+# Not caught (review NI-1 8, known): encoded content (base64 in a text file, compressed PDF streams, raw zlib, lz4,
+# Unix compress .Z) and a game file renamed to a type not listed above (e.g. a level saved as .bin).
 # Without that local.json (ZAX_LOCAL_JSON, else ZAX_TESTTOOLS/vmtest/local.json, else zax-testtools next to this
-# repository's main checkout; zax-testtools itself: its own vmtest/local.json) or without "private_words" in it, every
+# repository's main checkout; zax-testtools itself: its own vmtest/local.json), without "private_words" in it or without
+# usable "setup_words" (missing, empty, shorter than 4 characters, local.example.json's placeholders; review NI-1 7), every
 # push is refused, so a check is never skipped silently. Errors of git or of the check refuse the push as well.
+# Which repository's rules apply (the private ones' VM names, the exempt objects, the image folders): the name of the
+# main checkout's folder and, when the push URL's last part names one of the seven repositories, that name too; when they
+# differ, a private rule holds only when both are private (review 6 tools finding 7: a push of zax-redone to a public URL
+# took the private rules from the folder's name); the exempt objects and image folders are the URL's repository's. The URL's
+# name is read in lower case and without ".git" or "/.git"; a URL naming none of the seven (a fork, a mirror, a renamed copy)
+# takes the public rules even from a private folder, except a local path through a folder "archive" (review NI-1 6).
 # ZAX_PREPUSH_ALL=1 checks the whole history of the pushed refs (also what the remote already has), e.g. by hand:
 #   echo "refs/heads/main $(git rev-parse main) refs/heads/main 0000000000000000000000000000000000000000" |
-#     ZAX_PREPUSH_ALL=1 tools/git-hooks/pre-push origin url
+#     ZAX_PREPUSH_ALL=1 tools/git-hooks/pre-push origin "$(git remote get-url origin)"
+#   (the real push URL: it chooses the rules; a made-up one takes the public rules)
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
-python3 -I - "${1:-}" "$(dirname "$common")" 3<&0 <<'EOF'
+python3 -I - "${1:-}" "$(dirname "$common")" "${2:-}" 3<&0 <<'EOF'
 import json, os, re, subprocess, sys
 
 GAME_DATA_ALLOW = set()          # repository-relative paths exempt from the game data checks (none)
@@ -61,6 +76,7 @@ MAIL_ALLOW = {                   # third-party authors credited outside THIRD_PA
     'madler@alumni.caltech.edu',            # zax-redone: zlib's author (reimpl/licenses.sh)
 }
 PRIVATE_REPOS = {'zax-redone', 'zax-testtools'}   # VM names allowed (see above)
+REPOS = {'zax-decomp', 'zax-redone', 'zax-formats', 'zax-editor', 'zax-launcher', 'zax-testtools', 'zax-packs'}
 # zax-decomp's published history (origin/main d0c837c, 2026-11-22) as it is: these objects may name the VM labels
 # (review4 F4; listed by a scan of every commit and blob of origin/main that printed no value); nothing else is exempt
 VM_NAME_EXEMPT = {'zax-decomp': {
@@ -99,16 +115,49 @@ VM_NAME_EXEMPT = {'zax-decomp': {
 IMAGE_ALLOW = {'zax-launcher': ('docs/images/',), 'zax-editor': ('docs/images/',)}   # repository: folders
 IMAGE_EXT = ('.png', '.jpg', '.jpeg', '.gif', '.ico', '.webp')
 GAME_NAMES = {'zax.exe', 'zax.cfg', 'local.txt'}
-VM_NAME_KEYS = {'lan.host', 'lan.client', 'lan.client2', 'macvm.name', 'exclude'}
+VM_NAME_KEYS = {'lan.host', 'lan.client', 'lan.client2', 'macvm.name', 'exclude', 'setup_words'}
 SKIP_KEYS = {'share_root'}
 GAME_EXT = ('.dat', '.red', '.zax', '.way', '.rds', '.frm', '.frm16', '.seq', '.seq16', '.mdl', '.mdl16',
             '.wav', '.ogg', '.bik', '.pal', '.bmp', '.tga', '.zgt', '.sty', '.can', '.quips', '.foo', '.dificulty',
             '.pk', '.pak', '.zxbc')
+ARCHIVE_EXT = ('.zip', '.7z', '.rar', '.gz', '.tgz', '.bz2', '.tbz2', '.xz', '.txz', '.zst', '.tar', '.cab', '.lzh', '.arj')
+
+
+def archive(data):
+    """Is ``data`` an archive or a compressed file by its magic bytes (zip is checked with the game data)?"""
+    return (data[:2] == b'\x1f\x8b' or data[:6] == b'7z\xbc\xaf\x27\x1c' or data[:6] == b'\xfd7zXZ\x00'
+            or (data[:3] == b'BZh' and data[3:4].isdigit()) or data[:6] in (b'Rar!\x1a\x07',) or data[:4] == b'\x28\xb5\x2f\xfd'
+            or data[257:262] == b'ustar' or data[:4] == b'MSCF')
 MAX_SIZE = 20 << 20
 ZERO = '0' * 40
 
-remote, main_root = sys.argv[1], sys.argv[2]
-repo = os.path.basename(main_root.rstrip('/'))
+remote, main_root, url = sys.argv[1], sys.argv[2], sys.argv[3]
+folder_repo = os.path.basename(main_root.rstrip('/'))
+
+
+def url_name(u):
+    """The repository a push URL names: its last path part, without a trailing "/.git" or ".git", in lower case (GitHub's
+    names ignore case)."""
+    u = re.sub(r'/\.git$', '', u.strip().rstrip('/'))
+    return re.sub(r'\.git$', '', re.split(r'[/:]', u)[-1]).lower()
+
+
+def local_archive(u):
+    """A local path (no scheme, no scp form) with a folder "archive" in it: the workspace's archive copies."""
+    return '://' not in u and not re.match(r'^[^/]+:', u) and 'archive' in u.replace('\\', '/').split('/')
+
+
+url_repo = url_name(url) if url else ''
+url_known = url_repo in REPOS
+# The rules (review NI-1 6): a URL naming one of the seven decides; a URL naming none of them (a fork, a mirror, another
+# name) takes the public rules, also from a private folder, except a local archive copy; no URL: the folder's rules
+if not url:
+    private_rules = folder_repo in PRIVATE_REPOS
+elif url_known:
+    private_rules = folder_repo in PRIVATE_REPOS and url_repo in PRIVATE_REPOS
+else:
+    private_rules = folder_repo in PRIVATE_REPOS and local_archive(url)
+repo = url_repo if url_known else folder_repo   # the exempt objects and the image folders
 findings = []
 
 
@@ -133,7 +182,7 @@ if os.environ.get('ZAX_LOCAL_JSON'):
     local = os.environ['ZAX_LOCAL_JSON']
 elif os.environ.get('ZAX_TESTTOOLS'):
     local = os.path.join(os.environ['ZAX_TESTTOOLS'], 'vmtest', 'local.json')
-elif repo == 'zax-testtools':
+elif folder_repo == 'zax-testtools':
     local = os.path.join(main_root, 'vmtest', 'local.json')
 else:
     local = os.path.join(main_root, '..', 'zax-testtools', 'vmtest', 'local.json')
@@ -144,6 +193,13 @@ with open(local, encoding='utf-8') as f:
 private = [w for w in conf.get('private_words', []) if isinstance(w, str) and len(w) >= 4]
 if not private:
     refuse('no "private_words" in ' + local)
+# The setup words fail closed like the private words (review NI-1 7): missing, empty, shorter than 4 characters or still
+# local.example.json's placeholders
+SETUP_PLACEHOLDERS = {'cputypeword', 'removedsharename'}
+setup = conf.get('setup_words')
+if (not isinstance(setup, list) or not setup or any(not isinstance(w, str) or len(w.strip('*?')) < 4 for w in setup)
+        or any(w.lower() in SETUP_PLACEHOLDERS for w in setup)):
+    refuse('"setup_words" in ' + local + ' missing, empty, too short or a placeholder (the CPU type word and the removed share name)')
 values, vm_values = set(), set()
 
 
@@ -156,7 +212,7 @@ def walk(o, key):
             walk(v, key)
     elif isinstance(o, str) and key != 'private_words' and key not in SKIP_KEYS:
         if key in VM_NAME_KEYS:
-            if repo not in PRIVATE_REPOS:
+            if not private_rules:
                 vm_values.add(o.strip('*?'))
             return
         v = o.strip('*?')
@@ -185,10 +241,10 @@ HOME16 = re.compile(br'/\x00(?:U\x00s\x00e\x00r\x00s|h\x00o\x00m\x00e)\x00/\x00[
                     br'|\x00[A-Za-z]\x00:\x00\\\x00U\x00s\x00e\x00r\x00s\x00\\')
 SETUP = 'a value of the test setup (local.json)'
 TEXT_RES = [(re.compile(alternation(private, False), re.I), 'a private word'),
-            (re.compile(alternation(vm_values, False), re.I), SETUP + ': a VM name'),
+            (re.compile(alternation(vm_values, False), re.I), SETUP + ': a VM name or setup word'),
             (re.compile(alternation(values, False), re.I), SETUP)]
 BIN_RES = [(re.compile(alternation(private, True), re.I), 'a private word'),
-           (re.compile(alternation(vm_values, True), re.I), SETUP + ': a VM name'),
+           (re.compile(alternation(vm_values, True), re.I), SETUP + ': a VM name or setup word'),
            (re.compile(alternation(values, True)), SETUP),
            (HOME16, 'a home folder path (UTF-16)')]
 VM_RES = (TEXT_RES[1][0], BIN_RES[1][0])
@@ -267,6 +323,10 @@ for line in lines:
     local_ref, local_sha, remote_ref, remote_sha = line.split()
     if local_sha == ZERO:
         continue
+    # the ref names are published too: a branch or tag named after a VM, the CPU word or a share is refused like a file
+    # name (review NI-1 8)
+    for r in sorted({local_ref, remote_ref}):
+        scan(r.encode('utf-8', 'surrogateescape'), 'ref name ' + r, False)
     # --full-history: a side branch that adds and deletes gamedata/ files is not simplified away behind a merge; any
     # depth (tools/gamedata/ too); review of RV-10, finding 3
     if git('rev-list', '--full-history', '-n', '1', local_sha, '--', ':(icase,glob)**/gamedata/**',
@@ -341,6 +401,8 @@ for path in sorted({p for ps in blobs.values() for p in ps}):
     name = path.rsplit('/', 1)[-1].lower()
     if path not in GAME_DATA_ALLOW and (name in GAME_NAMES or name.endswith(GAME_EXT)):
         find('file name %s looks like game data' % path)
+    if path not in GAME_DATA_ALLOW and name.endswith(ARCHIVE_EXT):
+        find('file name %s is an archive (game data inside?)' % path)
     if name.endswith(IMAGE_EXT) and not path.startswith(IMAGE_ALLOW.get(repo, ())):
         find('file name %s is an image outside the allowed folders (game art?)' % path)
 
@@ -363,6 +425,8 @@ if blobs:
                                       or data[:3] in (b'BIK', b'KB2') or (data[:4] == b'RIFF' and data[8:12] == b'WAVE')
                                       or data[:4] == b'ZXBC'):
             find('%s is a zip, exe, Bink, Ogg, WAVE, BMP or beta compass file (game data?)' % where)
+        if binary and not exempt and archive(data):
+            find('%s is an archive or a compressed file (gzip, 7z, xz, bzip2, rar, zstd, tar, cab: game data inside?)' % where)
         if (data[:8] == b'\x89PNG\r\n\x1a\n' or data[:3] == b'\xff\xd8\xff' or data[:4] == b'GIF8'
                 or (data[:4] == b'RIFF' and data[8:12] == b'WEBP') or (binary and data[:4] == b'\x00\x00\x01\x00')) and \
                 not all(p.startswith(IMAGE_ALLOW.get(repo, ())) for p in paths):
