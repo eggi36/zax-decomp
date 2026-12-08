@@ -119,7 +119,7 @@ void __cdecl unlock_file2(int index, BYTE *stream)
 
 // ---- character classes and case ---------------------------------------------------------------------------
 
-constexpr DWORD ISCTYPE = 0x5d3c5b, TOUPPER = 0x5d0c4e, TOUPPER_LK = 0x5d0cbd, TOLOWER = 0x5d272a, TOLOWER_LK = 0x5d2799,
+constexpr DWORD ISCTYPE [[maybe_unused]] = 0x5d3c5b, TOUPPER = 0x5d0c4e, TOUPPER_LK = 0x5d0cbd, TOLOWER = 0x5d272a, TOLOWER_LK = 0x5d2799,
                 STRICMP = 0x5d3640, STRNICMP = 0x5dd9c0;
 
 // _isctype 0x5d3c5b: the table for -1..255; anything else goes through GetStringTypeA (multibyte code

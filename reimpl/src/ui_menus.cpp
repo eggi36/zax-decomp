@@ -38,7 +38,7 @@ constexpr DWORD FONT_LIST = 0x6be1e0, FONT_RECORDS = 0x6be210, FONT_COUNT = 0x6b
 constexpr DWORD DIFFICULTY_LIST = 0x6c2a00, DIFFICULTY_COUNT = 0x6c2a14;
 constexpr int R_OPEN = 28, R_CLOSE = 29, SCREEN_HEIGHT = 39, SCREEN_WIDTH = 45;
 constexpr int LABEL_SET_TEXT = 43, LABEL_SET_FONT = 46, BUTTON_SET_ACCEL = 40;
-constexpr DWORD ZAX_MENU_LAUNCHER_SITE = 0x5bfe14, MAIN_MENU_CALL = 0x5bff30;   // patched by the launcher
+[[maybe_unused]] constexpr DWORD ZAX_MENU_LAUNCHER_SITE = 0x5bfe14, MAIN_MENU_CALL = 0x5bff30;   // patched by the launcher
 constexpr DWORD NOWHERE = 0xfffffc18;   // -1000: AddChild's "keep the coordinate"
 
 BYTE *reporter() { return bp(gd(glob_addr(G_ERROR_REPORTER))); }

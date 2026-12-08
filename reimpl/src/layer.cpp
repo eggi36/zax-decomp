@@ -15,7 +15,7 @@ static DWORD obj_dtor(void *o) { return fn<DWORD(THISCALL *)(void *)>(0x4166d0)(
 static CClassInfo *obj_class_info() { return fn<CClassInfo *(__cdecl *)()>(0x4163b0)(); }
 static DWORD add_field(CClassInfo *c, void *f) { return fn<DWORD(THISCALL *)(CClassInfo *, void *)>(0x415700)(c, f); }
 static DWORD add_enum(void *f, int value, GlobKey name) { return fn<DWORD(THISCALL *)(void *, int, const char *)>(0x54da60)(f, value, glob<const char *>(name)); }
-static DWORD set_help(void *f, GlobKey text) { return fn<DWORD(THISCALL *)(void *, const char *)>(0x419020)(f, glob<const char *>(text)); }
+[[maybe_unused]] static DWORD set_help(void *f, GlobKey text) { return fn<DWORD(THISCALL *)(void *, const char *)>(0x419020)(f, glob<const char *>(text)); }
 
 static void zs_ctor(ZString *z) { fn<ZString *(THISCALL *)(ZString *)>(0x4dec90)(z); }
 static DWORD zs_dtor(ZString *z) { return fn<DWORD(THISCALL *)(ZString *)>(0x4defd0)(z); }
