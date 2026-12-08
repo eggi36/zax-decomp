@@ -17,7 +17,7 @@ constexpr DWORD NSTREAM = 0x717540, PIOB = 0x716530, CFLUSH = 0x7158f0, COMMODE 
                 UMASKVAL = 0x71587c, APP_TYPE = 0x6298d8, STDBUF = 0x715994;
 constexpr DWORD STDOUT_ = 0x629900, STDERR_ = 0x629920;
 constexpr DWORD IAT_GET_FILE_TYPE = 0x5ea048;
-constexpr DWORD PIOINFO_END = PIOINFO + 4 * 64;   // __pioinfo has 64 blocks of 32 handles
+[[maybe_unused]] constexpr DWORD PIOINFO_END = PIOINFO + 4 * 64;   // __pioinfo has 64 blocks of 32 handles
 
 int nhandle() { return *glob<int *>(NHANDLE); }
 bool valid(int fh) { return (unsigned)fh < (unsigned)nhandle() && (ioinfo(fh)->osfile & FOPEN); }
